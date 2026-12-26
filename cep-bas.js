@@ -116,13 +116,80 @@ const CEP = window.CEP = {
     return null;
   }
   async function lisansDurumu() {
+    const v = await merkezCevap(), ek = await merkezBilgi(v);
     const bugun = gun() > (LIS.son || '') ? gun() : LIS.son;   // telefonun tarihi geri alınsa da süre uzamaz
-    const c = LIS.anahtar ? await lisansCoz(LIS.anahtar) : null, d = { makine: LIS.kod };
+    const c = LIS.anahtar ? await lisansCoz(LIS.anahtar) : null, d = { makine: LIS.kod, ...ek };
+    if (ek.iptal) return { ...d, durum: 'askida', yazabilir: false, kalan: 0 };
+    if (v && v.kaynak === 'yonetim') {
+      const kim = { firma: (c && c.firma) || firmaBilgi().firma, seri: (c && c.seri) || 'merkez', bitis: v.sonGun || '' };
+      return !v.sonGun || v.sonGun >= bugun ? { ...d, ...kim, durum: 'lisansli', yazabilir: true, kalan: v.sonGun ? gunFark(bugun, v.sonGun) : 9999 } : { ...d, ...kim, durum: 'bitti', yazabilir: false, kalan: 0 };
+    }
     if (c && c.makine && c.makine !== LIS.kod) return { ...d, durum: 'baskaMakine', yazabilir: false, firma: c.firma, seri: c.seri, bitis: c.bitis, kalan: 0, lisansMakine: c.makine };
     if (c) return { ...d, durum: c.bitis >= bugun ? 'lisansli' : 'bitti', yazabilir: c.bitis >= bugun, firma: c.firma, seri: c.seri, bitis: c.bitis, kalan: Math.max(0, gunFark(bugun, c.bitis)) };
     const kalan = DENEME_GUN - gunFark(LIS.ilk, bugun);
     return { ...d, durum: kalan > 0 ? 'deneme' : 'bitti', yazabilir: kalan > 0, kalan: Math.max(0, kalan), ilk: LIS.ilk };
   }
+
+  const MERKEZ_ADRES = location.hostname === 'bbasar1199.github.io' ? 'https://circir-merkez.basarteknoloji.workers.dev' : '';
+  const MERKEZ_N = 'zakgFT_ySIhkpo6Dil7Sk-254GmzBpCWct3_-V7KENS9-axNFudEI1nr6YFMVeJdwYgKl9q5pBItVFysq95u_BaVBT5EIshIG4PTxkn73O1ieZL-UT2sE3ZBmL39-6J1jRE2dyC-m4UmlQ44jpddAz9MijIb13aSQPATEXbs-Wadhqqk3n82BbrTuXcooWGAY8w2MLSvNNscOB4s_xgwlLlwY7R6BdoB3hrMPjLEBkdprSPnFn_OIefiuC0Kl0DK_YHlBhCtNfeI-AhY4gVL9FHANGVak60EDnCnVZvbK_XBEzaxQBwlu0vgPbBFT7tX_eVG9zgvTnHJ3kmVgeMJiQ';   // imza açık anahtarı: derle.js server.ps1'den koyar
+  let mSuruyor = false, mOnbellek = { imza: '', v: null };
+  async function merkezCevap() {
+    const M = LIS.merkez; if (!MERKEZ_ADRES || !M || !M.imza) return null;
+    if (mOnbellek.imza === M.imza + M.id) return mOnbellek.v;
+    const v = await merkezImza(M, M.id); mOnbellek = { imza: M.imza + M.id, v }; return v;
+  }
+  async function merkezImza(c, id) {
+    try {
+      const k = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: MERKEZ_N, e: 'AQAB', alg: 'RS256', ext: true }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+      if (!(await crypto.subtle.verify('RSASSA-PKCS1-v1_5', k, b64Coz(c.imza), enc.encode(c.veri)))) return null;
+      const v = JSON.parse(c.veri); return v.kurulumId === id && v.seri === LIS.kod ? v : null;
+    } catch (e) { return null; }
+  }
+  function merkezBilgi(v) {
+    if (!MERKEZ_ADRES) return {};
+    const M = LIS.merkez || {}, gecen = gunFark(M.kontrol || LIS.ilk, gun());
+    return { merkez: true, merkezKontrol: M.kontrol || '', merkezHata: M.hata || '', merkezSuruyor: mSuruyor, merkezGecikme: gecen >= 30 ? gecen : 0, iptal: v && v.durum === 'askida' ? v.mesaj || 'Lisans askıya alındı.' : '' };
+  }
+  function firmaBilgi() {
+    const f = ((TABLO.get('_genel/firmalar') || {}).veri || [])[0]; if (!f) return { firma: '', iletisim: {} };
+    const a = (TABLO.get(f.kod + '/ayar') || {}).veri || {}, y = x => String(x || '').trim(), adres = y(a.adres).replace(/\s+/g, ' ');
+    return { firma: y(a.firmaAdi) || y(f.ad), iletisim: { telefon: y(a.tel), eposta: y(a.eposta), il: y(a.il), adres: (adres && a.ilce ? adres + ' ' + y(a.ilce) : adres).slice(0, 150), vergiDairesi: y(a.vergiDairesi), vergiNo: /^\d{10}$/.test(y(a.vkn)) ? y(a.vkn) : '' } };
+  }
+  const merkezYaz = d => siraya(async () => { LIS = { ...LIS, merkez: { ...(LIS.merkez || {}), ...d } }; await idb('readwrite', s => s.put(LIS, 'cihaz')); });
+  const yeniKimlik = () => [...rast(16)].map(x => x.toString(16).padStart(2, '0')).join('');
+  async function merkezSor() {
+    const b = firmaBilgi(); if (!MERKEZ_ADRES || mSuruyor || !b.firma) return;
+    mSuruyor = true;
+    const iste = async (yol, g) => {
+      const k = new AbortController(), t = setTimeout(() => k.abort(), 15000);
+      try { const r = await asilFetch(MERKEZ_ADRES + yol, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(g), signal: k.signal, credentials: 'omit', referrerPolicy: 'no-referrer' }); return { durum: r.status, ...(await r.json()) }; } finally { clearTimeout(t); }
+    };
+    try {
+      const l = LIS.anahtar ? await lisansCoz(LIS.anahtar) : null, c = l && (!l.makine || l.makine === LIS.kod) ? l : null;
+      const ortak = { firma: b.firma, iletisim: b.iletisim, surum: CEP.surum || '', musteri: c ? c.firma : '', lisansli: !!c, bitis: c ? c.bitis : '' };
+      if (!LIS.merkez || !LIS.merkez.id) await merkezYaz({ id: yeniKimlik() });
+      if (!LIS.merkez.token) {
+        const r = await iste('/api/lisans/kayit', { kurulumId: LIS.merkez.id, seri: LIS.kod, program: 'HESAPCEP', yuklenme: LIS.ilk, ...ortak });
+        if (!r.ok) throw new Error('kayıt: ' + (r.hata || r.durum));
+        if (!r.token) { await merkezYaz({ id: yeniKimlik() }); throw new Error('kayıt belirteci alınamadı'); }
+        await merkezYaz({ token: r.token });
+      }
+      const id = LIS.merkez.id, r = await iste('/api/lisans/kontrol', { kurulumId: id, token: LIS.merkez.token, ...ortak });
+      if (r.durum === 404) { await merkezYaz({ id: yeniKimlik(), token: '', veri: '', imza: '' }); throw new Error('kayıt merkezde yok — yeniden kaydolunacak'); }
+      if (!r.ok) throw new Error('kontrol: ' + (r.hata || r.durum));
+      if (!(await merkezImza(r, id))) throw new Error('imza doğrulanamadı');
+      await merkezYaz({ veri: r.veri, imza: r.imza, kontrol: gun(), hata: '', ozet: JSON.stringify(b) });
+    } catch (e) { await merkezYaz({ hata: String(e.name === 'AbortError' ? 'zaman aşımı' : e.message).slice(0, 160) }); }
+    finally { mSuruyor = false; }
+  }
+  async function merkezGerekirse(acilis) {
+    if (!MERKEZ_ADRES || !navigator.onLine) return;
+    const M = LIS.merkez || {}, d = await lisansDurumu(), gecen = M.kontrol ? gunFark(M.kontrol, gun()) : 999;
+    if (!M.token || !d.yazabilir || gecen < 0 || gecen >= (d.durum === 'lisansli' ? 7 : 1) || (acilis && M.ozet !== JSON.stringify(firmaBilgi()))) {
+      await merkezSor(); if (typeof LISANS !== 'undefined') { LISANS = null; await lisansSerit(); }
+    }
+  }
+  CEP.merkezBasla = () => { setTimeout(() => merkezGerekirse(true).catch(console.error), 4000); setInterval(() => { if (!document.hidden) merkezGerekirse(false).catch(console.error); }, 30 * 60000); };
 
   const YEDEK_BAS = 'HESAP-DEFTERI-CEP-YEDEK-1';
   async function icerikTopla() {
@@ -243,10 +310,11 @@ const CEP = window.CEP = {
   const guvenli = s => /^[A-Za-z0-9_-]{1,40}$/.test(s || '');
   const ekTur = b => b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF ? 'image/jpeg' : b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4E ? 'image/png'
     : dec.decode(b.subarray(0, 4)) === 'RIFF' && dec.decode(b.subarray(8, 12)) === 'WEBP' ? 'image/webp' : dec.decode(b.subarray(0, 4)) === '%PDF' ? 'application/pdf' : '';
+  const yazmaEngeli = async () => { const d = await lisansDurumu(); return d.yazabilir ? '' : d.iptal ? d.iptal + ' Kayıtlarınız görünür; ekleme, değiştirme ve silme yapılamaz.' : SURE_BITTI; };
   const SURE_BITTI = 'Deneme / lisans süresi bitti — Ayarlar → Lisans bölümünden lisans anahtarını girin. Kayıtlarınız okunabilir.';
   async function karsila(u, yontem, govde) {
     const yol = u.pathname, q = u.searchParams, firma = q.get('firma'), tablo = q.get('tablo'), ad = firma + '/' + tablo;
-    if (yol === '/api/oturum') return cevap({ yerel: true, serbest: true, giris: false, yetki: 'yonetici', ekranlar: '' });
+    if (yol === '/api/oturum') return cevap({ yerel: true, serbest: true, giris: false, yetki: 'yonetici', ekranlar: '', lisansIptal: (await lisansDurumu()).iptal || '' });
     if (yol === '/api/veri' || yol === '/api/surumler') {
       if (!guvenli(firma)) return hata(400, 'firma adı geçersiz');
       const o = {}, s = {};
@@ -254,11 +322,13 @@ const CEP = window.CEP = {
       return cevap(yol === '/api/veri' ? { ...o, _surumler: s } : { ok: true, surumler: s });
     }
     if (yol === '/api/lisans') {
+      if (yontem === 'POST' && govde.merkez) { merkezSor(); return cevap({ ok: true }); }   // "Şimdi doğrula"
       if (yontem === 'POST') {
         const c = await lisansCoz(govde.anahtar);
         if (!c) return hata(400, 'Lisans anahtarı geçersiz');
         if (c.makine && c.makine !== LIS.kod) return hata(400, 'Bu lisans başka bir cihaz için üretilmiş (lisanstaki kod ' + c.makine + ', bu telefon ' + LIS.kod + ')');
         await siraya(async () => { LIS = { ...LIS, anahtar: c.anahtar }; await idb('readwrite', s => s.put(LIS, 'cihaz')); });
+        merkezSor();   // yeni anahtarın bitişi merkeze hemen gitsin
       }
       return cevap({ ok: true, ...(await lisansDurumu()) });
     }
@@ -271,7 +341,7 @@ const CEP = window.CEP = {
     if (yontem !== 'POST') return hata(501, 'Bu işlem telefon sürümünde yok');
     if (yol === '/api/kaydet' || yol === '/api/kayitYaz') return siraya(async () => {
       if (!guvenli(firma) || !tabloAdiMi(ad)) return hata(400, 'firma ya da tablo adı geçersiz');
-      if (firma !== '_genel' && !(await lisansDurumu()).yazabilir) return hata(402, SURE_BITTI);
+      const engel = firma !== '_genel' && await yazmaEngeli(); if (engel) return hata(402, engel);
       const m = TABLO.get(ad) || { veri: null, surum: 0 }, surum = q.get('surum');
       if (yol === '/api/kaydet') {
         if (surum && +surum !== m.surum) return cevap({ ok: false, catisma: true, surum: m.surum, veri: m.veri || [] });
@@ -291,7 +361,7 @@ const CEP = window.CEP = {
     if (yol === '/api/ekYukle' || yol === '/api/ekSil') return siraya(async () => {
       const id = q.get('id') || '', k = 'e:' + firma + '/' + id;
       if (!guvenli(firma) || !/^[A-Za-z0-9]{6,40}$/.test(id)) return hata(400, 'ek kimliği geçersiz');
-      if (!(await lisansDurumu()).yazabilir) return hata(402, SURE_BITTI);
+      const engel = await yazmaEngeli(); if (engel) return hata(402, engel);
       if (yol === '/api/ekSil') { await idb('readwrite', s => s.delete(k)); return cevap({ ok: true }); }
       const b = b64Coz(govde.icerik || '');
       if (b.length < 16) return hata(400, 'dosya içeriği bozuk');
@@ -332,6 +402,7 @@ const CEP = window.CEP = {
   const kurulum = () => new Promise(bitti => {
     const bas = () => ekran('Hesap Defteri Cep', 'Kayıtlarınız yalnız bu telefonda, şifreli durur. Bilgisayar ve internet gerekmez.',
       /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone ? E('p', { class: 'uyari-kutu' }, 'Önce Paylaş → Ana Ekrana Ekle deyin ve programı ana ekrandaki simgeden açın. Safari’de girilen kayıtlar oraya geçmez.') : null,
+      MERKEZ_ADRES ? E('p', { class: 'aciklama kucuk-yazi' }, 'Lisans için firma unvanı, telefon, e-posta, adres ve 10 haneli vergi no yurt dışındaki lisans sunucusuna gönderilir. Cari, fatura, tutar ve TC kimlik no gönderilmez.') : null,
       dugme('Yeni başla', pinAl, 'ana'), dugme('Telefon yedeğinden aç', yedekten), E('p', { class: 'aciklama kucuk-yazi' }, 'Bilgisayardaki programdan veri almak için önce "Yeni başla" deyin, sonra Ayarlar → Yedek & Taşıma bölümünü açın.'));
     const pinAl = () => {
       const p1 = pinKutu('Yeni PIN (6-12 rakam)', true), p2 = pinKutu('PIN tekrar', true), d = dugme('Devam', async () => kodGoster(yeniPin(p1, p2)), 'ana');
@@ -407,6 +478,7 @@ const CEP = window.CEP = {
     catch (e) { ekran('Kayıtlar açılamadı', e.message + ' — telefonu yeniden başlatıp deneyin. Tarayıcı verilerini SİLMEYİN.'); return; }
     kap.remove(); acildi(); CEP.acik = true;
     document.dispatchEvent(new Event('DOMContentLoaded'));   // cekirdek.js basla() şimdi çalışır
+    CEP.merkezBasla();
   }
   document.addEventListener('DOMContentLoaded', e => { if (CEP.acik) return; e.stopImmediatePropagation(); if (!CEP.basladi) { CEP.basladi = true; baslat(); } });
 

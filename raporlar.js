@@ -842,7 +842,7 @@ function lisansBolumu() {
       baskaMakine: window.CEP ? ['Başka cihazın lisansı', 'kirmizi', 'Girilen lisans başka bir cihaz için üretilmiş (' + (d.lisansMakine || '') + '). Kayıtlar okunabilir; yeni kayıt için bu telefonun koduyla lisans isteyin.'] : ['Başka bilgisayarın lisansı', 'kirmizi', 'Girilen lisans başka bir bilgisayar için üretilmiş (lisanstaki makine kodu ' + (d.lisansMakine || '') + '). Kayıtlar okunabilir; yeni kayıt için bu bilgisayarın makine koduyla lisans isteyin.'],
       bitti: ['Süre doldu', 'kirmizi', d.bitis ? 'Lisans bitişi ' + tarihG(d.bitis) + '. Yeni kayıt için lisansı yenileyin.' : 'Deneme süresi bitti. Yeni kayıt için lisans anahtarı girin.'] }[d.iptal ? '' : d.durum] ||
       (d.iptal ? ['İptal edildi', 'kirmizi', d.iptal + ' Kayıtlar görünür; ekleme, değiştirme ve silme yapılamaz.'] : ['?', 'gri', '']);
-    const merkezSatir = d.merkez ? el('p', { class: 'aciklama' }, 'Lisans internetten 7 günde bir doğrulanır. Son doğrulama: ', el('b', null, d.merkezKontrol ? tarihG(d.merkezKontrol) : 'henüz yapılmadı'), '. ',
+    const merkezSatir = d.merkez ? el('p', { class: 'aciklama' }, (window.CEP ? 'Lisans internet varken kendiliğinden doğrulanır; satıcınız lisansı uzaktan açabilir.' : 'Lisans internetten 7 günde bir doğrulanır.') + ' Son doğrulama: ', el('b', null, d.merkezKontrol ? tarihG(d.merkezKontrol) : 'henüz yapılmadı'), '. ',
       yoneticiMi() ? dugme('Şimdi doğrula', async e => {
         const b = e && e.currentTarget; if (b) b.disabled = true;
         try {
@@ -856,7 +856,7 @@ function lisansBolumu() {
         }
         catch (x) { bildir(x.message, 'hata'); if (b) b.disabled = false; }
       }) : null,
-      el('br'), el('small', null, 'Doğrulamada yurt dışındaki lisans sunucusuna gönderilenler: firma unvanı, telefon, e-posta, adres, il, vergi dairesi, 10 haneli vergi no; program sürümü, kurulum kimliği, kurulum tarihi, makine kodu; lisanstaki ad ve lisans bitişi. TC kimlik no, cari, fatura, tutar ve belge ekleri gönderilmez. Birden çok firma varsa listedeki ilk firmanın bilgisi gider. Veri şifreleme açıksa firma bilgileri gönderilmez, yalnız lisanstaki ad gider.')) : null;
+      el('br'), el('small', null, window.CEP ? 'Doğrulamada yurt dışındaki lisans sunucusuna gönderilenler: firma unvanı, telefon, e-posta, adres, il, vergi dairesi, 10 haneli vergi no; program sürümü, kurulum kimliği, ilk kullanım tarihi, cihaz kodu; lisanstaki ad ve lisans bitişi. TC kimlik no, cari, fatura, tutar ve belge ekleri gönderilmez. Birden çok firma varsa listedeki ilk firmanın bilgisi gider.' : 'Doğrulamada yurt dışındaki lisans sunucusuna gönderilenler: firma unvanı, telefon, e-posta, adres, il, vergi dairesi, 10 haneli vergi no; program sürümü, kurulum kimliği, kurulum tarihi, makine kodu; lisanstaki ad ve lisans bitişi. TC kimlik no, cari, fatura, tutar ve belge ekleri gönderilmez. Birden çok firma varsa listedeki ilk firmanın bilgisi gider. Veri şifreleme açıksa firma bilgileri gönderilmez, yalnız lisanstaki ad gider.')) : null;
     const makineSatir = d.makine ? el('p', { class: 'makine-kodu' }, window.CEP ? 'Bu telefonun cihaz kodu: ' : 'Bu bilgisayarın makine kodu: ', el('b', null, d.makine), ' ',
       dugme('Kopyala', async () => { try { await navigator.clipboard.writeText(d.makine); } catch (e) { /* */ } bildir('Kod kopyalandı', 'iyi'); }),
       el('small', null, ' — lisans isterken bu kodu bildirin; lisans yalnız bu ' + (window.CEP ? 'telefonda' : 'bilgisayarda') + ' geçer.')) : null;
@@ -877,7 +877,7 @@ async function lisansSerit() {
   if (!goster) { if (s) s.remove(); return; }
   if (!s) { s = el('div', { id: 'lisansSerit', class: 'lisans-serit' }); document.getElementById('icerik').before(s); }
   const sureli = d.durum === 'bitti' || d.durum === 'baskaMakine' || d.kalan <= 15;
-  const gecikme = d.merkezGecikme ? 'Lisans ' + d.merkezGecikme + ' gündür doğrulanamadı — bilgisayarı internete bağlayın. ' : '';
+  const gecikme = d.merkezGecikme ? 'Lisans ' + d.merkezGecikme + ' gündür doğrulanamadı — ' + (window.CEP ? 'telefonu' : 'bilgisayarı') + ' internete bağlayın. ' : '';
   if (gecikme && !sureli) { s.replaceChildren(gecikme + 'Program çalışmaya devam eder.'); return; }
   s.replaceChildren(gecikme, d.durum === 'baskaMakine' ? 'Lisans başka bir cihaza ait — kayıtlar okunabilir, yeni kayıt girilemez. ' : d.durum === 'bitti' ? 'Lisans / deneme süresi doldu — kayıtlar okunabilir, yeni kayıt girilemez. ' : (d.durum === 'deneme' ? 'Deneme sürümü: ' + d.kalan + ' gün kaldı. ' : 'Lisansın bitmesine ' + d.kalan + ' gün kaldı. '),
     el('a', { href: '#ayarlar/program/lisans' }, 'Lisans gir'));
