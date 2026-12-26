@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Hesap Defteri Cep",
+  "short_name": "Hesap Defteri",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0a1730",
+  "theme_color": "#0a1730",
+  "lang": "tr",
+  "icons": [
+    { "src": "simge.png", "sizes": "256x256", "type": "image/png", "purpose": "any" },
+    { "src": "simge-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "simge-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
+}
