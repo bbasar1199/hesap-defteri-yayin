@@ -10,9 +10,9 @@
   for (const id of ['edonusum', 'erisim', 'yz', 'veri']) at(id);
   const belge = B('belge'), belgeAlt = belge.alt;
   belge.alt = () => belgeAlt().filter(g => g.id !== 'eposta'); belge.acik = 'Vade, KDV, fatura çıktısı, dönem kilidi, kategoriler, bordro';
-  AYAR_BOLUMLER.splice(2, 0, { id: 'yedek', ad: 'Yedek & Taşıma', ikon: '🛡', acik: 'Yedek alma, geri yükleme, bilgisayarla veri taşıma, PIN', alt: () => [
+  AYAR_BOLUMLER.splice(2, 0, { id: 'yedek', ad: 'Yedek & Taşıma', ikon: '🛡', acik: 'Yedek alma, geri yükleme, bilgisayarla eşitleme, PIN', alt: () => [
     { id: 'yedek', ad: 'Yedek', arama: 'yedek geri yükle', kutular: () => [yedekKutusu()] },
-    { id: 'tasi', ad: 'Bilgisayarla Taşıma', arama: 'bilgisayar aktar zip', kutular: () => [tasimaKutusu()] },
+    { id: 'tasi', ad: 'Bilgisayarla Eşitleme', arama: 'bilgisayar aktar zip taşı transfer birleştir', kutular: () => [esitKutusu(), tasimaKutusu()] },
     { id: 'pin', ad: 'PIN & Kurtarma Kodu', arama: 'şifre pin', kutular: () => [pinKutusu()] }] });
   const prog = B('program'); prog.acik = 'Lisans, sürüm';
   prog.alt = () => [{ id: 'lisans', ad: 'Lisans', kutular: () => [lisansBolumu()] }, { id: 'surum', ad: 'Program', arama: 'sürüm', kutular: () => [programKutusu()] }];
@@ -52,22 +52,80 @@
           [{ ad: 'Vazgeç' }, { ad: 'Geri yükle', tur: 'ana', tik: async () => { await CEP.yedekYukle(f, kod.value.trim()); location.reload(); return true; } }]);
       }))));
   }
+  const parolaSor = async () => { const p = el('input', { type: 'password', autocomplete: 'off' }); return pencere('Yedek şifreli', el('div', { class: 'form' }, alan('Bilgisayardaki veri parolası', p)), [{ ad: 'Vazgeç' }, { ad: 'Devam', tur: 'ana', tik: () => p.value || false }]); };
+  const TABLO_AD = { cariler: 'Cari', hesaplar: 'Hesap', belgeler: 'Belge', hareketler: 'Tahsilat / ödeme', urunler: 'Ürün', depolar: 'Depo', stokHareketleri: 'Stok hareketi', teklifler: 'Teklif / sipariş', tekrarlar: 'Tekrarlayan', ekler: 'Ek', demirbaslar: 'Demirbaş', krediler: 'Kredi', butceler: 'Bütçe' };
+  const tanit = (tablo, x) => (TABLO_AD[tablo] || tablo) + ' · ' + [x.no || x.kod, x.ad || x.aciklama, x.tarih && tarihG(x.tarih), typeof (x.toplam || x.tutar) === 'number' && para(x.toplam || x.tutar)].filter(Boolean).join(' · ');
+  function noVer(tablo, x, liste) {
+    if (tablo === 'cariler') return 'C' + String(liste.reduce((m, c) => { const r = /^C(\d+)$/.exec(c.kod || ''); return r ? Math.max(m, +r[1]) : m; }, 0) + 1).padStart(4, '0');
+    const tip = belgeTip(x); return H.sonrakiNo(liste.filter(b => belgeTip(b) === tip), BELGE_TIP[tip].onek, String(x.tarih || bugun()).slice(0, 4));
+  }
+  const tip = (tablo, x) => tablo === 'cariler' ? '' : belgeTip(x) === 'alis' ? 'alis' + x._id : belgeTip(x);
+  async function esitGoster(is) {
+    const s = { tip, noVer, secim: {}, silme: 'sil' }, r = is.hesap(s);
+    const deger = v => v == null || v === '' ? '(boş)' : typeof v === 'object' ? '(ayrıntı)' : String(v).slice(0, 40);
+    const secimler = r.celiski.map(c => {
+      const k = el('select', { 'aria-label': 'Hangisi kalsın' }, el('option', { value: 'T' }, 'Telefondaki kalsın'), el('option', { value: 'P' }, 'Bilgisayardaki kalsın')); k.value = c.secili;
+      const fark = [...new Set([...Object.keys(c.t), ...Object.keys(c.p)])].filter(a => !/^_/.test(a) && JSON.stringify(c.t[a]) !== JSON.stringify(c.p[a])).slice(0, 4);
+      return { c, k, e: el('div', { class: 'cep-celiski' }, el('b', null, tanit(c.tablo, c.p)), fark.map(a => el('small', null, a + ': telefonda ' + deger(c.t[a]) + ' · bilgisayarda ' + deger(c.p[a]))), k) };
+    });
+    const hepsi = v => dugme(v === 'T' ? 'Hepsinde telefon' : 'Hepsinde bilgisayar', () => secimler.forEach(x => { x.k.value = v; }), 'kucuk');
+    const silme = el('select', null, el('option', { value: 'sil' }, 'Öteki taraftan da sil'), el('option', { value: 'koru' }, 'Silme, iki tarafta da kalsın'));
+    const satir = (sart, ...c) => sart ? el('li', null, ...c) : null, ilk = l => l.slice(0, 8).join(', ') + (l.length > 8 ? ' …' : '');
+    const degisen = r.say.telefondan + r.say.bilgisayardan + r.silinen.length + r.yeniFirma.length + r.gelenFirma.length;
+    const govde = el('div', { class: 'form' },
+      is.geride ? el('p', { class: 'uyari-kutu' }, 'Bilgisayardaki kayıtlar son eşitlemeden eski görünüyor (yedekten dönülmüş olabilir). Hiçbir kayıt silinmeyecek, iki tarafın kayıtları toplanacak; önceden sildiğiniz kayıtlar geri gelebilir.') : null,
+      is.ilk ? el('p', { class: 'aciklama' }, 'İlk eşitleme: iki tarafın kayıtları toplanır, hiçbir kayıt silinmez. Aynı faturayı iki tarafa da ayrı ayrı girdiyseniz iki kez görünür; sonra birini silin.') : null,
+      el('ul', null, satir(!degisen, 'İki taraf aynı, değişecek kayıt yok.'), satir(r.say.telefondan, 'Telefondan bilgisayara: ', el('b', null, r.say.telefondan + ' kayıt')), satir(r.say.bilgisayardan, 'Bilgisayardan telefona: ', el('b', null, r.say.bilgisayardan + ' kayıt')),
+        satir(r.yeniFirma.length, 'Bilgisayara YENİ firma eklenecek: ', el('b', null, r.yeniFirma.join(', '))), satir(r.gelenFirma.length, 'Telefona firma eklenecek: ', el('b', null, r.gelenFirma.join(', '))),
+        satir(r.kartSayi, r.kartSayi + ' aynı adlı kart (cari, kasa, ürün, depo) tek karta bağlanacak'),
+        satir(r.numara.length, 'Numarası iki tarafta da kullanılmış, telefondaki değişecek: ' + ilk(r.numara.map(x => x.eski + ' → ' + x.yeni))), satir(r.ayar.length, 'İki tarafta da değişen ' + r.ayar.length + ' ayarda bilgisayardaki kalacak')),
+      r.silinen.length ? el('div', { class: 'uyari-kutu' }, el('b', null, r.silinen.length + ' kayıt bir tarafta silinmiş'), el('p', null, ilk(r.silinen.map(x => tanit(x.tablo, x.kayit)))), silme) : null,
+      secimler.length ? el('div', null, el('h3', null, 'İki tarafta da değişen ' + secimler.length + ' kayıt'), el('p', { class: 'aciklama' }, 'Son değiştirilen seçili geldi; farklı istiyorsanız değiştirin.'), secimler.length > 3 ? el('div', { class: 'dugmeler' }, hepsi('T'), hepsi('P')) : null, secimler.map(x => x.e)) : null);
+    const tamam = await pencere('Eşitleme', govde, [{ ad: 'Vazgeç' }, { ad: 'Eşitle', tur: 'ana', tik: async () => {
+      for (const x of secimler) s.secim[x.c.anahtar] = x.k.value; s.silme = silme.value;
+      return { ...(await is.tamamla(is.hesap(s))), oldu: true };
+    } }], { sormadan: true });
+    if (tamam && tamam.eksik && tamam.eksik.length) await pencere('Eksik ek', el('p', null, tamam.eksik.length + ' belge ekinin dosyası karşı tarafta bulunamadı: ' + ilk(tamam.eksik)), [{ ad: 'Tamam', tur: 'ana', tik: () => true }]);
+    return !!(tamam && tamam.oldu);
+  }
+  async function bilgisayaraDosya() {
+    if (!(await onay('Hazırlanacak dosya ŞİFRESİZDİR: eline geçen herkes okuyabilir. Devam edilsin mi?', 'Hazırla'))) return;
+    try { await dosyaPenceresi('Bilgisayara aktar', await CEP.bilgisayaraZip(), 'Dosyayı kabloyla ya da kendi Drive’ınızla bilgisayara taşıyın; orada Ayarlar → Veri Güvenliği → Yedekleme → “Başka yerden yedek yükle” ile açın. Yükleyene kadar bilgisayarda kayıt girmeyin.'); } catch (e) { bildir(e.message, 'hata'); }
+  }
+  function esitKutusu() {
+    const kap = el('div', { class: 'bolum form' }, el('h2', null, 'Bilgisayarla eşitle')), dolu = async () => {
+      const b = await CEP.esitBilgi(), adres = el('input', { type: 'text', inputmode: 'url', autocapitalize: 'none', autocomplete: 'off', placeholder: 'bilgisayar.xxxx.ts.net:10006' }), ad = el('input', { type: 'text', autocapitalize: 'none', autocomplete: 'off' }), sifre = el('input', { type: 'password', autocomplete: 'off' });
+      const bitir = async () => { bildir('Eşitlendi', 'iyi'); setTimeout(() => location.reload(), 600); };
+      kap.replaceChildren(el('h2', null, 'Bilgisayarla eşitle'), el('p', null, 'İki tarafta girilen kayıtları BİRLEŞTİRİR. Yazmadan önce ne değişeceğini gösterir; aynı kayıt iki yerde değiştiyse size sorar.'),
+        el('p', { class: 'aciklama' }, 'Son eşitleme: ', el('b', null, b.son ? tarihG(b.son.slice(0, 10)) + ' ' + b.son.slice(11, 16) : 'henüz yok')),
+        el('h3', null, 'Tek tuşla (Tailscale)'),
+        b.pc ? el('div', null, el('p', null, 'Bağlı: ', el('b', null, b.pc.adres.replace('https://', '')), ' · ' + b.pc.ad), el('div', { class: 'dugmeler' }, dugme('Şimdi eşitle', async () => {
+          try { bildir('Bilgisayardaki kayıtlar okunuyor…', 'bilgi'); if (await esitGoster(await CEP.esitPc())) await bitir(); } catch (e) { bildir(e.message, 'hata'); }
+        }, 'ana'), dugme('Bağlantıyı kaldır', async () => { await CEP.pcKaldir(); await dolu(); })))
+          : el('details', null, el('summary', null, 'Bilgisayara bağlan (bir kez)'), el('p', { class: 'aciklama' }, 'Bilgisayarda Telefon & Web → Bağlantı → “Güvenilir telefon adresi” açık, iki cihazda da Tailscale bağlı olmalı. Bilgisayardaki kullanıcı adı ve şifrenizle girin.'),
+            alan('Adres', adres), alan('Kullanıcı adı', ad), alan('Şifre', sifre), el('div', { class: 'dugmeler' }, dugme('Bağlan', async () => { try { await CEP.pcBagla(adres.value, ad.value, sifre.value); bildir('Bağlandı', 'iyi'); await dolu(); } catch (e) { bildir(e.message, 'hata'); } }, 'ana'))),
+        el('h3', null, 'Dosyayla'),
+        el('ol', null, el('li', null, 'Bilgisayarda Ayarlar → Veri Güvenliği → Yedekleme → Şimdi yedekle; YEDEK klasöründeki en yeni “tam-yedek…zip” dosyasını telefona gönderin.'), el('li', null, 'Aşağıdan seçin; kayıtlar telefonda birleşir.'), el('li', null, 'Hazırlanan dosyayı bilgisayara yükleyin; iki taraf aynı olur. O ana kadar bilgisayarda kayıt girmeyin.')),
+        el('div', { class: 'dugmeler' }, dugme('Bilgisayar yedeğiyle birleştir…', () => dosyaSec(async f => {
+          bildir('Dosya okunuyor…', 'bilgi'); const is = await CEP.esitDosya(f, parolaSor); if (is && await esitGoster(is)) { await bilgisayaraDosya(); await bitir(); }
+        }), 'ana')),
+        b.geri ? el('div', { class: 'dugmeler' }, dugme('Son eşitlemeyi telefonda geri al', async () => { if (!(await onay('Telefon, son eşitlemeden ÖNCEKİ kayıtlarına döner; sonrasında girdikleriniz de gider. Bilgisayar değişmez. Devam edilsin mi?', 'Geri al', true))) return; await CEP.esitGeriAl(); location.reload(); }, 'hayalet')) : null);
+    };
+    dolu().catch(e => bildir(e.message, 'hata')); return kap;
+  }
   function tasimaKutusu() {
-    return el('div', { class: 'bolum form' }, el('h2', null, 'Bilgisayardan telefona'),
+    return el('details', { class: 'bolum form' }, el('summary', null, 'Birleştirmeden taşı (bir tarafı ötekiyle değiştir)'), el('h2', null, 'Bilgisayardan telefona'),
       el('ol', null, el('li', null, 'Bilgisayarda Ayarlar → Veri Güvenliği → Yedekleme → Şimdi yedekle.'), el('li', null, 'YEDEK klasöründeki en yeni “tam-yedek…zip” dosyasını telefona gönderin (kablo, Drive ya da e-posta).'), el('li', null, 'Aşağıdaki düğmeyle dosyayı seçin.')),
       el('div', { class: 'dugmeler' }, dugme('Bilgisayar yedeğini al…', () => dosyaSec(async f => {
         if (!(await onay(DEGISIR, 'Al', true))) return;
         bildir('Dosya okunuyor…', 'bilgi');
-        const n = await CEP.bilgisayardanAl(f, async () => { const p = el('input', { type: 'password', autocomplete: 'off' }); return pencere('Yedek şifreli', el('div', { class: 'form' }, alan('Bilgisayardaki veri parolası', p)), [{ ad: 'Vazgeç' }, { ad: 'Devam', tur: 'ana', tik: () => p.value || false }]); });
+        const n = await CEP.bilgisayardanAl(f, parolaSor);
         if (n) location.reload();
       }), 'ana')),
       el('h2', null, 'Telefondan bilgisayara'),
       el('p', null, 'Hazırlanan ZIP’i bilgisayara gönderin; orada Ayarlar → Veri Güvenliği → Yedekleme → “Başka yerden yedek yükle” ile açın.'),
-      el('p', { class: 'uyari-kutu' }, 'Bu işlem bilgisayardaki bütün firmaların kayıtlarını telefondakilerle değiştirir; iki taraf birleştirilmez. Bilgisayardaki program güncel olmalıdır; eski sürüm kullanıcıları ve e-Dönüşüm parolalarını da siler. ZIP dosyası şifresizdir, işiniz bitince silin.'),
-      el('div', { class: 'dugmeler' }, dugme('Bilgisayar için dosya hazırla', async () => {
-        if (!(await onay('Hazırlanacak dosya ŞİFRESİZDİR: eline geçen herkes okuyabilir. Devam edilsin mi?', 'Hazırla'))) return;
-        try { await dosyaPenceresi('Bilgisayara aktar', await CEP.bilgisayaraZip(), 'Dosyayı kaydedip kabloyla ya da kendi Drive’ınızla bilgisayara taşıyın.'); } catch (e) { bildir(e.message, 'hata'); }
-      })));
+      el('p', { class: 'uyari-kutu' }, 'Bu işlem bilgisayardaki bütün firmaların kayıtlarını telefondakilerle değiştirir; önce yukarıdan birleştirmediyseniz bilgisayarda girilenler gider. Bilgisayardaki program güncel olmalıdır; eski sürüm kullanıcıları ve e-Dönüşüm parolalarını da siler. ZIP dosyası şifresizdir, işiniz bitince silin.'),
+      el('div', { class: 'dugmeler' }, dugme('Bilgisayar için dosya hazırla', bilgisayaraDosya)));
   }
   function pinKutusu() {
     const k = yer => el('input', { type: 'password', inputmode: 'numeric', maxlength: 12, autocomplete: 'off', 'aria-label': yer });

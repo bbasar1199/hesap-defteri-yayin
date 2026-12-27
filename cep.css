@@ -12,3 +12,6 @@
 .cep-kagit iframe { position: absolute; left: 0; top: 0; border: 0; background: #fff; transform-origin: 0 0; width: 794px; height: 1123px; }
 .cep-ek { display: flex; align-items: center; justify-content: center; } .cep-ek img { max-width: 100%; max-height: 100%; } .cep-ek p { background: var(--kart); padding: 16px; border-radius: 12px; }
 .cep-yeni { position: fixed; left: 12px; right: 12px; top: calc(64px + env(safe-area-inset-top)); z-index: 7000; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 12px; background: var(--kart); color: var(--yazi); border: 1px solid var(--ana); box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+
+.cep-celiski { border: 1px solid var(--cizgi-yumusak, #ddd); border-radius: 12px; padding: 10px 12px; margin: 8px 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.bolum > summary, .bolum details > summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }

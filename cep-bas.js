@@ -12,7 +12,7 @@ const CEP = window.CEP = {
   const asilFetch = window.fetch.bind(window);
   let ANAHTAR = null, KOD = '';               // veri anahtarı ve kurtarma kodu: yalnız kilit açıkken bellekte
   const TABLO = new Map();                    // 'F001/cariler' → { veri, surum }
-  let GECMIS = {}, LIS = null;
+  let GECMIS = {}, LIS = null, ESIT = null, PC = null;   // ESIT: son eşitlemedeki ortak hâlin özetleri · PC: bağlı bilgisayar (şifreli saklanır)
 
   let _db = null;
   const dbAc = () => _db || (_db = new Promise((coz, hata) => {
@@ -83,6 +83,7 @@ const CEP = window.CEP = {
       if (k.startsWith('t:')) TABLO.set(k.slice(2), await jsonCoz(await oku(k)));
       else if (k.startsWith('g:')) GECMIS[k.slice(2)] = await jsonCoz(await oku(k));
     }
+    { const e = await oku('esit'), p = await oku('pc'); ESIT = e ? await jsonCoz(e) : null; PC = p ? await jsonCoz(p) : null; }
     LIS = await oku('cihaz');
     if (!LIS) { LIS = { kod: kodUret().slice(0, 14), ilk: gun(), son: gun() }; await idb('readwrite', s => s.put(LIS, 'cihaz')); }
     CEP.sonYedek = LIS.sonYedek || ''; CEP.yedekSonrasi = LIS.yedekSonrasi || 0;
@@ -193,7 +194,7 @@ const CEP = window.CEP = {
 
   const YEDEK_BAS = 'HESAP-DEFTERI-CEP-YEDEK-1';
   async function icerikTopla() {
-    const o = { tarih: an(), ilk: LIS.ilk, tablolar: {}, gecmis: GECMIS, ekler: {} };
+    const o = { tarih: an(), ilk: LIS.ilk, tablolar: {}, gecmis: GECMIS, ekler: {}, esit: ESIT };
     for (const [k, v] of TABLO) o.tablolar[k] = v;
     for (const k of await anahtarlar()) if (k.startsWith('e:')) o.ekler[k.slice(2)] = b64(await aesAc(ANAHTAR, await oku(k)));
     return o;
@@ -220,9 +221,9 @@ const CEP = window.CEP = {
     for (const [k, v] of Object.entries(o.tablolar)) if (tabloAdiMi(k) && v && typeof v.veri === 'object' && v.veri) yaz.push(['t:' + k, await jsonSar({ veri: v.veri, surum: ((TABLO.get(k) || {}).surum || 0) + (v.surum || 0) + 1 })]);
     for (const [k, v] of Object.entries(o.gecmis || {})) if (Array.isArray(v)) yaz.push(['g:' + k, await jsonSar(v)]);
     for (const [k, v] of Object.entries(o.ekler || {})) if (/^[A-Za-z0-9_-]{1,20}\/[A-Za-z0-9]{6,40}$/.test(k)) yaz.push(['e:' + k, await aesIle(ANAHTAR, typeof v === 'string' ? b64Coz(v) : v)]);
-    const eski = (await anahtarlar()).filter(k => /^[tge]:/.test(k));
+    const eski = (await anahtarlar()).filter(k => /^[tge]:/.test(k)), esit = o.esit ? await jsonSar(o.esit) : null;   // özet verinin yaşıyla aynı olmalı: eski yedek yeni özetle birleştirilirse kayıt silinirdi
     if (o.ilk && LIS && o.ilk < LIS.ilk) LIS = { ...LIS, ilk: o.ilk };
-    await idb('readwrite', s => { for (const k of eski) s.delete(k); for (const [k, v] of yaz) s.put(v, k); if (LIS) s.put(LIS, 'cihaz'); });
+    await idb('readwrite', s => { for (const k of eski) s.delete(k); for (const [k, v] of yaz) s.put(v, k); if (esit) s.put(esit, 'esit'); else s.delete('esit'); s.delete('once'); if (LIS) s.put(LIS, 'cihaz'); });
     await hepsiniYukle();
     return o.tablolar['_genel/firmalar'].veri.length;
   });
@@ -259,8 +260,8 @@ const CEP = window.CEP = {
     if (!(await crypto.subtle.verify('HMAC', a.mac, b.slice(b.length - 32), govde))) throw new Error('Şifreli dosya bozuk');
     return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-CBC', iv: govde.slice(0, 16) }, a.aes, govde.slice(16)));
   }
-  CEP.bilgisayardanAl = async (dosya, parolaSor) => {
-    const z = await zipOku(dosya), o = { tablolar: {}, ekler: {} };
+  async function pcZip(dosya, parolaSor) {
+    const z = await zipOku(dosya), o = { tablolar: {}, ekler: {}, surum: {}, isaret: '' };
     const duzMetin = b => dec.decode(b).replace(/^\uFEFF/, '');
     const son = [...z.keys()].find(k => /(^|\/)_genel\/firmalar\.json$/.test(k));
     if (!son) throw new Error('Bu dosya bir Hesap Defteri yedeği değil');
@@ -272,7 +273,9 @@ const CEP = window.CEP = {
       anahtar = await pcAnahtar(JSON.parse(duzMetin(s)), parola);
     }
     for (const [yol, ham] of z) {
-      const y = yol.slice(kok.length);
+      const y = yol.slice(kok.length), sm = /^([A-Za-z0-9_-]+)\/_surum\.json$/.exec(y);
+      if (sm) { o.surum[sm[1]] = surumTopla(JSON.parse(duzMetin(ham))); continue; }
+      if (/^_genel\/_cepten(-son)?\.txt$/.test(y)) { o.isaret = duzMetin(ham).split('|')[1] || ''; continue; }
       let m = /^(_genel|[A-Za-z0-9-][A-Za-z0-9_-]{0,19})\/([A-Za-z][A-Za-z0-9]*)\.json$/.exec(y);
       const e = /^([A-Za-z0-9-][A-Za-z0-9_-]{0,19})\/ekler\/([A-Za-z0-9]{6,40})\.ek$/.exec(y);
       if (!m && !e) continue;
@@ -281,8 +284,9 @@ const CEP = window.CEP = {
       let v; try { v = JSON.parse(duzMetin(b)); } catch (x) { throw new Error(y + ' okunamadı — yedek bozuk olabilir'); }
       if (v && typeof v === 'object') o.tablolar[m[1] + '/' + m[2]] = { veri: v, surum: 1 };
     }
-    return icerikYaz(o);
-  };
+    return o;
+  }
+  CEP.bilgisayardanAl = async (dosya, parolaSor) => { const o = await pcZip(dosya, parolaSor); return o && icerikYaz({ ...o, esit: { ozet: ESITLE.ozetle(duzT(o.tablolar)), surum: o.surum } }); };
   const CRC = (() => { const t = new Uint32Array(256); for (let i = 0; i < 256; i++) { let c = i; for (let j = 0; j < 8; j++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[i] = c; } return t; })();
   const crc = b => { let c = -1; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; };
   function zipYap(dosyalar) {
@@ -298,12 +302,97 @@ const CEP = window.CEP = {
     return new Blob([...parca, ...dizin, s.buffer], { type: 'application/zip' });
   }
   CEP.bilgisayaraZip = () => siraya(async () => {
-    const l = [['_genel/_cepten.txt', enc.encode(an())]], surum = {}, taban = Math.floor(Date.now() / 1000);
+    const isaret = b64(rast(12)), l = [['_genel/_cepten.txt', enc.encode(an() + '|' + isaret)]], surum = {}, taban = Math.floor(Date.now() / 1000);
     for (const [k, v] of TABLO) { const [f, t] = k.split('/'); l.push([k + '.json', enc.encode(JSON.stringify(v.veri))]); (surum[f] = surum[f] || {})[t] = taban + v.surum; }
     for (const [f, s] of Object.entries(surum)) l.push([f + '/_surum.json', enc.encode(JSON.stringify(s))]);
     for (const k of await anahtarlar()) if (k.startsWith('e:')) { const [f, id] = k.slice(2).split('/'); l.push([f + '/ekler/' + id + '.ek', await aesAc(ANAHTAR, await oku(k))]); }
+    await esitYaz({ ...(ESIT || {}), disa: { id: isaret, ozet: ESITLE.ozetle(duzT(TABLO)), surum: Object.fromEntries(Object.entries(surum).map(([f, s]) => [f, surumTopla(s)])) } });
     return new File([zipYap(l)], 'HesapDefteri-Cepten-' + an().replace(/[-:]/g, '').replace(' ', '-') + '.zip', { type: 'application/zip' });
   });
+
+  const surumTopla = s => Object.values(s || {}).reduce((t, x) => t + (+x || 0), 0);
+  const duzT = m => Object.fromEntries([...(m instanceof Map ? m : Object.entries(m))].map(([k, v]) => [k, v.veri]));
+  async function esitYaz(e) { const p = await jsonSar(e); await idb('readwrite', s => s.put(p, 'esit')); ESIT = e; }
+  const imza = () => [...TABLO].map(([k, v]) => k + v.surum).join();
+  function esitIs(P, surum, isaret, ekOku, pcyeYaz) {
+    const damga = imza(), T = duzT(TABLO); let B = ESIT;
+    const disa = isaret && ESIT && ESIT.disa && ESIT.disa.id === isaret ? ESIT.disa : null; if (disa) B = disa;
+    const geride = !!(B && B.ozet && Object.entries(B.surum || {}).some(([f, n]) => (surum[f] || 0) < n));
+    return { geride, ilk: !B || !B.ozet, hesap: s => ESITLE.birlestir(T, P, geride || !B ? null : B.ozet || null, s), tamamla: r => siraya(async () => {
+      if (imza() !== damga) throw new Error('Bu sırada telefonda kayıt değişti — yeniden eşitleyin');
+      const engel = await yazmaEngeli(); if (engel) throw new Error(engel);
+      const yeni = pcyeYaz ? await pcyeYaz(r) : surum;
+      const eskiKod = new Map([...r.kodlar].map(([a, b]) => [b, a])), var_ = new Set(await anahtarlar()), eksik = [];
+      for (const [k, v] of Object.entries(r.sonuc)) if (k.endsWith('/ekler')) for (const x of v || []) {
+        const f = k.slice(0, -6), yer = 'e:' + f + '/' + x._id, eski = 'e:' + (eskiKod.get(f) || f) + '/' + x._id; if (var_.has(yer) && yer === eski) continue;
+        let p = null;
+        if (var_.has(eski)) p = await oku(eski); else { const b = await ekOku(f, x._id); if (b) p = await aesIle(ANAHTAR, b); }
+        if (p) await idb('readwrite', s => s.put(p, yer)); else eksik.push(x.ad || x._id);
+      }
+      const yaz = [], once = await jsonSar({ tablolar: Object.fromEntries(TABLO), gecmis: GECMIS, esit: ESIT }), gec = {};
+      for (const [k, v] of Object.entries(r.sonuc)) if (tabloAdiMi(k)) yaz.push(['t:' + k, await jsonSar({ veri: v, surum: ((TABLO.get(k) || {}).surum || 0) + 1 })]);
+      for (const [a, b] of r.kodlar) if (a !== b && GECMIS[a]) gec[b] = await jsonSar(GECMIS[a]);
+      const e = await jsonSar(pcyeYaz ? { ozet: ESITLE.ozetle(r.sonuc), surum: yeni } : { ozet: ESITLE.ozetle(P), surum, disa: disa ? null : ESIT && ESIT.disa }), silinecek = [...TABLO.keys()].filter(k => !(k in r.sonuc));
+      const lis = { ...LIS, sonEsit: an(), yedekSonrasi: (LIS.yedekSonrasi || 0) + r.say.bilgisayardan };
+      await idb('readwrite', s => { s.put(once, 'once'); for (const k of silinecek) s.delete('t:' + k); for (const [k, v] of yaz) s.put(v, k); for (const [f, v] of Object.entries(gec)) s.put(v, 'g:' + f); s.put(e, 'esit'); s.put(lis, 'cihaz'); });
+      try { const f = localStorage.getItem('muhFirma'); if (r.kodlar.has(f)) localStorage.setItem('muhFirma', r.kodlar.get(f)); } catch (x) { /* */ }
+      await hepsiniYukle(); return { eksik };
+    }) };
+  }
+  CEP.esitDosya = async (dosya, parolaSor) => { const o = await pcZip(dosya, parolaSor); return o && esitIs(duzT(o.tablolar), o.surum, o.isaret, async (f, id) => o.ekler[f + '/' + id] || null, null); };
+  CEP.esitBilgi = async () => ({ son: LIS.sonEsit || '', geri: !!(await oku('once')), pc: PC ? { adres: PC.adres, ad: PC.ad } : null });
+  CEP.esitGeriAl = () => siraya(async () => {
+    const o = await oku('once'); if (!o) throw new Error('Geri alınacak eşitleme yok');
+    const d = await jsonCoz(o), yaz = []; for (const [k, v] of Object.entries(d.tablolar)) yaz.push(['t:' + k, await jsonSar({ veri: v.veri, surum: Math.max(v.surum, (TABLO.get(k) || {}).surum || 0) + 1 })]);
+    const e = d.esit ? await jsonSar(d.esit) : null, eski = [...TABLO.keys()];
+    await idb('readwrite', s => { for (const k of eski) s.delete('t:' + k); for (const [k, v] of yaz) s.put(v, k); if (e) s.put(e, 'esit'); else s.delete('esit'); s.delete('once'); });
+    await hepsiniYukle();
+  });
+  const PC_KALIP = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.ts\.net:10006$/;
+  async function pcIste(yol, govde, ham) {
+    let y; const k = new AbortController(), t = setTimeout(() => k.abort(), 90000);
+    try {
+      y = await asilFetch(PC.adres + yol, { method: govde === undefined ? 'GET' : 'POST', headers: { ...(PC.belirtec ? { 'X-Cep': PC.belirtec } : {}), ...(govde === undefined ? {} : { 'Content-Type': 'application/json' }) }, body: govde === undefined ? undefined : JSON.stringify(govde), credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer', signal: k.signal });
+      if (ham && y.ok) return new Uint8Array(await y.arrayBuffer());
+      if (ham && y.status === 404) return null;
+      const d = await y.json(); if (y.ok && d.ok !== false) return d;
+      if (d.catisma) throw new Error('Bu sırada bilgisayarda kayıt değişti — yeniden eşitleyin');
+      const e = new Error(y.status === 401 && yol !== '/api/giris' ? 'Bilgisayar oturumu bitti — yeniden bağlanın' : 'Bilgisayar kabul etmedi: ' + (d.hata || y.status)); e.durum = y.status; throw e;
+    } catch (e) {
+      if (e.durum || /yeniden eşitleyin/.test(e.message)) throw e;
+      throw new Error('Bilgisayara ulaşılamadı. Bilgisayar açık ve programı güncel mi, iki cihazda da Tailscale bağlı mı? Tarayıcı “yerel ağ” izni sorarsa izin verin.');
+    } finally { clearTimeout(t); }
+  }
+  CEP.pcBagla = async (adres, ad, sifre) => {
+    let a = String(adres || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/[/#?].*$/, ''); if (!/:\d+$/.test(a)) a += ':10006'; a = 'https://' + a;
+    if (!PC_KALIP.test(a)) throw new Error('Adres “bilgisayar.xxxx.ts.net:10006” biçiminde olmalı (bilgisayarda Telefon & Web → Güvenilir telefon adresi)');
+    const eski = PC; PC = { adres: a, ad: String(ad || '').trim(), belirtec: '' };
+    try { const d = await pcIste('/api/giris', { ad: PC.ad, sifre }); if (d.yetki === 'izleyici') throw new Error('Salt okunur kullanıcıyla eşitlenmez'); PC.belirtec = d.belirtec; if (!PC.belirtec) throw new Error('Bilgisayardaki program eski — güncelleyin'); } catch (e) { PC = eski; throw e; }
+    const p = await jsonSar(PC); await idb('readwrite', s => s.put(p, 'pc'));
+  };
+  CEP.pcKaldir = async () => { try { await pcIste('/api/cikis', {}); } catch (e) { /* kapalıysa oturum 30 günde düşer */ } PC = null; await idb('readwrite', s => s.delete('pc')); };
+  CEP.esitPc = async () => {
+    const P = {}, S = {}, al = async f => {
+      const d = await pcIste('/api/veri?firma=' + encodeURIComponent(f)); if (d.kilitli) throw new Error('Bilgisayardaki veri kilitli — orada veri parolasını girin');
+      S[f] = d._surumler || {}; for (const [t, v] of Object.entries(d)) if (tabloAdiMi(f + '/' + t)) { if (!v || typeof v !== 'object') throw new Error('Bilgisayardaki ' + t + ' tablosu okunamadı — eşitleme yapılmadı'); P[f + '/' + t] = v; }
+    };
+    await al('_genel'); for (const f of P['_genel/firmalar'] || []) await al(f.kod);
+    const topla = () => Object.fromEntries(Object.entries(S).map(([f, s]) => [f, surumTopla(s)]));
+    return esitIs(P, topla(), '', (f, id) => pcIste('/api/ek?firma=' + encodeURIComponent(f) + '&id=' + id, undefined, true), async r => {
+      const l = Object.entries(r.sonuc).filter(([k, v]) => ESITLE.ozet(v) !== ESITLE.ozet(P[k] === undefined ? null : P[k])).sort((a, b) => b[0].startsWith('_genel/') - a[0].startsWith('_genel/'));
+      if (!l.length) return topla();
+      await pcIste('/api/yedek', {});
+      const eskiKod = new Map([...r.kodlar].map(([a, b]) => [b, a])), ekler = [];
+      for (const [k, v] of l) if (k.endsWith('/ekler')) {
+        const f = k.slice(0, -6), pc = new Set((P[k] || []).map(x => x._id)), son = new Set(v.map(x => x._id));
+        for (const x of v) if (!pc.has(x._id)) { const p = await oku('e:' + (eskiKod.get(f) || f) + '/' + x._id); if (p) { try { await pcIste('/api/ekYukle?firma=' + encodeURIComponent(f) + '&id=' + x._id, { icerik: b64(await aesAc(ANAHTAR, p)) }); } catch (e) { if (e.durum !== 409) throw e; } } }
+        for (const i of pc) if (!son.has(i)) ekler.push([f, i]);
+      }
+      for (const [k, v] of l) { const [f, t] = k.split('/'), d = await pcIste('/api/kaydet?firma=' + encodeURIComponent(f) + '&tablo=' + t + '&surum=' + ((S[f] || {})[t] || 0), v); (S[f] = S[f] || {})[t] = d.surum; }
+      for (const [f, i] of ekler) await pcIste('/api/ekSil?firma=' + encodeURIComponent(f) + '&id=' + i, {}).catch(() => { });
+      return topla();
+    });
+  };
 
   const cevap = (o, durum) => new Response(JSON.stringify(o), { status: durum || 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
   const hata = (durum, m) => cevap({ ok: false, hata: m }, durum);
