@@ -982,7 +982,21 @@
   H.BORDRO_VARSAYILAN = { yil: 2026, asgariBrut: 33030, sgkIsci: 14, issizIsci: 1, sgkIsveren: 21.75, tesvikPuan: 0, issizIsveren: 2, tavan: 297270, damgaBinde: 7.59,
     kidemTavan: [['2026-01-01', 64948.77], ['2026-07-01', 73729.87]],
     dilim: [[190000, 15], [400000, 20], [1500000, 27], [5300000, 35], [0, 40]] };
+  H.BORDRO_YILLAR = { 2026: H.BORDRO_VARSAYILAN, 2027: Object.assign({}, H.BORDRO_VARSAYILAN, { yil: 2027, asgariBrut: 42966, tavan: 386694, eksik: ['gelir vergisi dilimleri'] }) };
   H.bordroParam = p => Object.assign({}, H.BORDRO_VARSAYILAN, p || {});
+  H.bordroYilParam = (ayar, yil) => {
+    yil = +yil; const a = ayar || {}, eski = a.bordro, Y = a.bordroYillar || {};
+    let kayitli = Y[yil] || (eski && (+eski.yil || 2026) === yil ? eski : null);
+    if (kayitli && kayitli.asgariBrut < 1000) { kayitli = Object.assign({}, kayitli); for (const a of ['asgariBrut', 'tavan', 'dilim', 'kidemTavan']) delete kayitli[a]; }
+    const son = Math.max(...Object.keys(H.BORDRO_YILLAR).map(Number).filter(y => y <= yil), 2026);
+    const taban = H.BORDRO_YILLAR[yil] || Object.assign({}, H.BORDRO_YILLAR[son], { eksik: ['asgari ücret', 'SGK tavanı', 'gelir vergisi dilimleri'] });
+    const onceki = Object.keys(Y).map(Number).filter(y => y < yil).sort((x, y) => y - x).map(y => Y[y])[0] || (eski && (+eski.yil || 2026) < yil ? eski : null);
+    const p = Object.assign({}, taban, onceki ? { tesvikPuan: onceki.tesvikPuan || 0 } : {}, kayitli || {}, { yil });
+    p.eksik = kayitli && kayitli.dilim ? [] : taban.eksik || [];
+    p.kidemTavan = H.KIDEM_TAVAN.concat((kayitli && kayitli.kidemTavan) || []);   // aynı tarihte yöneticinin yazdığı sonda → o geçer
+    return p;
+  };
+  H.kidemTavanEksik = (tarih, liste) => { const bas = tarih.slice(0, 4) + (tarih.slice(5, 7) < '07' ? '-01-01' : '-07-01'); return !(liste || H.KIDEM_TAVAN).some(([b, v]) => v > 0 && b >= bas && b <= tarih); };
   H.gvTarife = (matrahK, dilim) => {
     let kalan = Math.max(0, matrahK), alt = 0, vergi = 0;
     for (const [ust, oran] of dilim) {

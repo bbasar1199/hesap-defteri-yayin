@@ -1,14 +1,14 @@
 'use strict';
 
-const bordroParametre = () => H.bordroParam(DB.ayar.bordro);
+const bordroParametre = yil => H.bordroYilParam(DB.ayar, yil);   // yil: bordro ayının / çıkış tarihinin yılı
 const bordroIslenmis = (cariId, ay) => DB.belgeler.find(b => !b.iptal && b.bordro && b.cariId === cariId && b.bordro.ay === ay);
 const ayDonemSonu = ay => H.gunEkle(H.ayEkle(ay, 1) + '-01', -1);
 
 EKRANLAR.bordro = {
   menu: 'giderler',
   ciz(k, ayP) {
-    const p = bordroParametre();
     const ay = el('input', { type: 'month', value: /^\d{4}-\d{2}$/.test(ayP || '') ? ayP : bugun().slice(0, 7) });
+    const p = bordroParametre(ay.value.slice(0, 4)), eksik = p.eksik.length ? p.yil + ' için ' + p.eksik.join(', ') + ' henüz programda yok' : '';
     ay.addEventListener('change', () => git('bordro/' + ay.value));
     const personel = DB.cariler.filter(c => c.tur === 'personel' && !c.arsiv).sort((a, b) => a.ad.localeCompare(b.ad, 'tr'));
     const yazabilir = !izleyiciMi();
@@ -48,12 +48,12 @@ EKRANLAR.bordro = {
         ozetKart('SGK + vergi', paraK((toplam.sgkIsci || 0) + (toplam.issizIsci || 0) + (toplam.sgkIsveren || 0) + (toplam.issizIsveren || 0) + (toplam.gv || 0) + (toplam.dv || 0)),
           'Ertesi ayın 26’sına kadar', '', null, 'banka'),
         ozetKart('İşverene maliyet', paraK(toplam.maliyet || 0), 'Brüt + işveren payları', '', null, 'grafik'));
-      if (isleDugme) { const n = islenecek().length; isleDugme.disabled = !n; isleDugme.textContent = n ? 'Bordroyu işle (' + n + ')' : 'İşlenecek yok'; }
+      if (isleDugme) { const n = islenecek().length; isleDugme.disabled = !n || !!eksik; isleDugme.textContent = eksik ? 'Resmî rakamlar bekleniyor' : n ? 'Bordroyu işle (' + n + ')' : 'İşlenecek yok'; }
     };
     for (const r of satirlar) { r.brut.addEventListener('input', yenile); r.gun.addEventListener('input', yenile); }
 
     const isle = async () => {
-      const l = islenecek(); if (!l.length) return;
+      const l = islenecek(); if (!l.length || eksik) return;
       const nedensiz = l.filter(r => hesapla(r).eksikGun && !r.neden.value);
       if (nedensiz.length) { bildir('Eksik günü olan personelde eksik gün nedenini seçin: ' + nedensiz.map(r => r.c.ad).join(', '), 'hata'); return; }
       if (!(await onay(ayAdi(ay.value) + ' bordrosu ' + l.length + ' personel için işlensin mi? Her personele net maaş gideri ve ayın SGK / vergi tahakkuku yazılır.', 'İşle'))) return;
@@ -84,11 +84,12 @@ EKRANLAR.bordro = {
     k.append(ekranBaslik('Bordro',
       dugme('← Gelir & Gider', () => git('giderler')), dugme('Excel', () => csvIndir('bordro-' + ay.value, csvKol, satirlar.filter(hesapla))),
       dugme('📋 SGK listesi', () => sgkListePencere(ay.value)), dugme('🧮 Kıdem / İhbar', () => kidemPencere()),
-      dugme('🖨 Yazdır', () => { const w = window.open('', '_blank'); if (!w) return bildir('Açılır pencere engellendi', 'hata'); w.document.write(bordroHtml(ay.value, satirlar.map(r => [r.c, hesapla(r)]).filter(x => x[1]), SUTUN)); w.document.close(); }),
+      dugme('🖨 Yazdır', () => { const w = window.open('', '_blank'); if (!w) return bildir('Açılır pencere engellendi', 'hata'); w.document.write(bordroHtml(ay.value, satirlar.map(r => [r.c, hesapla(r)]).filter(x => x[1]), SUTUN, eksik)); w.document.close(); }),
       isleDugme),
       el('p', { class: 'aciklama' }, 'Brüt ücretten SGK, işsizlik, gelir vergisi (yıl içi kümülatif matrahla, asgari ücret istisnalı) ve damga vergisi hesaplanır. ' +
         p.yil + ' parametreleri — değiştirmek için ', el('a', { href: '#ayarlar/belge/bordro' }, 'Ayarlar → Belge & Fatura → Bordro'), '. Oranları her yıl başında muhasebecinizle teyit edin.'),
-      el('div', { class: 'suzgec' }, alan('Dönem', ay), yazabilir ? dugme('+ Personel', () => cariForm({ tur: 'personel' })) : null), ozet,
+      el('div', { class: 'suzgec' }, alan('Dönem', ay), yazabilir ? dugme('+ Personel', () => cariForm({ tur: 'personel' })) : null),
+      eksik ? el('p', { class: 'uyari-kutu' }, eksik + '. Aşağıdaki tutarlar GEÇİCİDİR, bordro işlenemez. Resmî rakamlar açıklanınca programı güncelleyin ya da ', el('a', { href: '#ayarlar/belge/bordro' }, 'Ayarlar → Belge & Fatura → Bordro'), ' bölümünde ' + p.yil + ' yılını seçip kendiniz girin.') : null, ozet,
       el('div', { class: 'tablo-kap' }, el('table', { class: 'liste bordro-tablo' },
         el('thead', null, el('tr', null, el('th', null, 'Personel'), el('th', { class: 'sag' }, 'Brüt'), el('th', null, 'Gün'), SUTUN.slice(1).map(([ad]) => el('th', { class: 'sag' }, ad)), el('th', null, 'Durum'))), govde, alt)),
       el('p', { class: 'aciklama' }, 'İşlenen bordro: her personele net ücret gideri (personel carisine borç; ödemeyle kapanır) + ayın SGK / vergi tahakkuku (vade ertesi ayın 26’sı). ' +
@@ -115,15 +116,17 @@ async function sgkListePencere(ay) {
 async function kidemPencere(c0) {
   const personel = DB.cariler.filter(c => c.tur === 'personel').sort((a, b) => a.ad.localeCompare(b.ad, 'tr'));
   if (!personel.length) { if (!izleyiciMi()) personelEkle(); else bildir('Kayıtlı personel yok', 'hata'); return; }
-  const p = bordroParametre();
+  const param = () => bordroParametre((cikis.value || bugun()).slice(0, 4));
   const kisi = secim(personel.map(c => ({ d: c._id, a: c.ad })), (c0 || personel[0])._id);
   const giris = el('input', { type: 'date' }), cikis = el('input', { type: 'date', value: bugun() });
   const brut = sayiKutu(''), ihbar = el('input', { type: 'checkbox' }), kidemHak = el('input', { type: 'checkbox', checked: true });
   const sonuc = el('div'), tavanP = el('p', { class: 'aciklama' });
   const kisiYukle = () => { const c = bul('cariler', kisi.value) || {}; giris.value = c.iseGiris || ''; brut.value = c.brutMaas ? para(c.brutMaas) : ''; if (c.istenCikis) cikis.value = c.istenCikis; hesapla(); };
   let h = null;
+  let engel = '';
   const hesapla = () => {
-    h = null;
+    h = null; const p = param(), t = cikis.value || bugun();
+    engel = [H.kidemTavanEksik(t, p.kidemTavan) && kidemHak.checked ? 'bu döneme ait kıdem tavanı' : '', ihbar.checked && p.eksik.length ? p.yil + ' ' + p.eksik.join(', ') : ''].filter(Boolean).join(' ve ');
     tavanP.textContent = 'Kıdem tavanı (' + (cikis.value ? tarihG(cikis.value) : '—') + '): ' + paraK(H.kurus(H.kidemTavan(cikis.value || bugun(), p.kidemTavan))) + ' ₺ — Ocak ve Temmuz’da değişir; Ayarlar → Belge & Fatura → Bordro’dan güncellenir.';
     if (!giris.value || !cikis.value || giris.value > cikis.value || !(H.sayiCoz(brut.value) > 0)) { sonuc.replaceChildren(el('p', { class: 'aciklama' }, 'İşe giriş, çıkış tarihi ve giydirilmiş brüt ücreti girin.')); return; }
     const ayS = cikis.value.slice(0, 7), isl = bordroIslenmis(kisi.value, ayS);
@@ -131,6 +134,7 @@ async function kidemPencere(c0) {
       oncekiMatrahK: H.oncekiMatrah(DB, kisi.value, ayS) + (isl ? isl.bordro.gvMatrah || 0 : 0) }, p);
     const satir = (a, v, s) => el('tr', s ? { class: s } : null, el('td', null, a), el('td', { class: 'sag' }, v));
     sonuc.replaceChildren(
+      engel ? el('p', { class: 'uyari-kutu' }, 'Programda ' + engel + ' henüz yok; tutarlar GEÇİCİDİR ve işlenemez. Resmî rakamı Ayarlar → Belge & Fatura → Bordro’da girin ya da programı güncelleyin.') : null,
       el('p', null, 'Çalışma süresi: ', el('b', null, h.sure.yil + ' yıl ' + h.sure.ay + ' ay ' + h.sure.gun + ' gün'), ' (' + h.gun + ' gün)'),
       h.tavanAsildi ? el('p', { class: 'uyari-kutu' }, 'Giydirilmiş ücret kıdem tavanını aşıyor: kıdem ' + paraK(h.tavan) + ' ₺ tavanla hesaplandı.') : null,
       !h.kidemHak ? el('p', { class: 'aciklama' }, kidemHak.checked ? 'Bir yıldan az çalıştığı için kıdem tazminatı yok.' : 'Kıdem tazminatı hakkı yok olarak işaretlendi (istifa, haklı nedenle fesih…).') : null,
@@ -144,6 +148,7 @@ async function kidemPencere(c0) {
   kisiYukle();
   const isle = async () => {
     if (!h || !h.toplamBrut) throw new Error('Ödenecek tazminat yok');
+    if (engel) throw new Error('Programda ' + engel + ' henüz yok — önce Ayarlar → Belge & Fatura → Bordro’da girin');
     const c = Object.assign({}, bul('cariler', kisi.value)), T = BELGE_TIP.gider, tarih = cikis.value;
     if (!(await onay(c.ad + ' için ' + paraK(h.toplamNet) + ' ₺ net tazminat gideri ve ' + paraK(h.devlet) + ' ₺ vergi tahakkuku yazılsın mı?', 'İşle'))) return false;
     const satirlar = [h.kidemBrut ? ['Kıdem tazminatı (net)', h.kidemNet] : null, h.ihbarBrut ? ['İhbar tazminatı (net)', h.ihbarNet] : null].filter(Boolean)
@@ -170,7 +175,7 @@ async function kidemPencere(c0) {
       ' · ' + h.sure.yil + ' yıl ' + h.sure.ay + ' ay ' + h.sure.gun + ' gün<br>Giydirilmiş brüt ücret ' + paraK(H.kurus(H.sayiCoz(brut.value))) + ' ₺' + (h.tavanAsildi ? ' (kıdemde tavan ' + paraK(h.tavan) + ' ₺)' : '') + '</p><table>' +
       (h.kidemHak ? sat('Kıdem tazminatı brüt', paraK(h.kidemBrut)) + sat('Damga vergisi', '−' + paraK(h.kidemDv)) + sat('<b>Kıdem net</b>', '<b>' + paraK(h.kidemNet) + '</b>') : '') +
       (h.ihbarBrut ? sat('İhbar tazminatı brüt (' + h.ihbarGun / 7 + ' hafta)', paraK(h.ihbarBrut)) + sat('Gelir vergisi', '−' + paraK(h.ihbarGv)) + sat('Damga vergisi', '−' + paraK(h.ihbarDv)) + sat('<b>İhbar net</b>', '<b>' + paraK(h.ihbarNet) + '</b>') : '') +
-      sat('<b>Ödenecek toplam</b>', '<b>' + paraK(h.toplamNet) + ' ₺</b>') + '</table><p><small>Kıdem tazminatı gelir vergisinden istisnadır (GVK 25/7); yalnız damga vergisi kesilir. İhbar tazminatı ücret sayılır, gelir ve damga vergisine tabidir. ' +
+      sat('<b>Ödenecek toplam</b>', '<b>' + paraK(h.toplamNet) + ' ₺</b>') + '</table>' + (engel ? '<p><b>GEÇİCİ HESAP:</b> ' + k(engel) + ' henüz girilmedi.</p>' : '') + '<p><small>Kıdem tazminatı gelir vergisinden istisnadır (GVK 25/7); yalnız damga vergisi kesilir. İhbar tazminatı ücret sayılır, gelir ve damga vergisine tabidir. ' +
       'Program hesabıdır; ibraname ve resmî bildirimler için muhasebecinize danışın.</small></p><script>window.onload=()=>setTimeout(()=>print(),200)</script></body></html>');
     w.document.close();
   };
@@ -183,13 +188,13 @@ async function kidemPencere(c0) {
     sonuc), [{ ad: '🖨 Yazdır', tik: () => { yazdir(); return false; } }, { ad: 'Kapat' }].concat(izleyiciMi() ? [] : [{ ad: 'Gider olarak işle', tur: 'ana', tik: isle }]), { genis: true });
 }
 
-function bordroHtml(ay, liste, SUTUN) {
+function bordroHtml(ay, liste, SUTUN, eksik) {
   const a = DB.ayar, k = s => xmlK(String(s == null ? '' : s));
   const top = {}; for (const [, h] of liste) for (const [, x] of SUTUN) top[x] = (top[x] || 0) + (x === 'brut' ? h.brut : h[x]);
   return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>Bordro ${k(ay)}</title><style>body{font:11px/1.4 "Segoe UI",Arial,sans-serif;margin:20px;color:#111}
 h1{font-size:17px;margin:0;color:${faturaRenk()}}table{width:100%;border-collapse:collapse;margin-top:12px}th,td{border:1px solid #ccc;padding:4px 6px}th{background:#eef4f1;text-align:left}
 .s{text-align:right;white-space:nowrap}tfoot td{font-weight:700;background:#f6f6f6}.imza{display:flex;justify-content:space-around;margin-top:40px}@page{size:landscape}</style></head><body>
-<h1>${k(a.firmaAdi || '')} — ÜCRET BORDROSU</h1><div>Dönem: <b>${k(ayAdi(ay))}</b> · VKN ${k(a.vkn || '')}</div>
+<h1>${k(a.firmaAdi || '')} — ÜCRET BORDROSU</h1><div>Dönem: <b>${k(ayAdi(ay))}</b> · VKN ${k(a.vkn || '')}</div>${eksik ? '<p><b>GEÇİCİ:</b> ' + k(eksik) + '.</p>' : ''}
 <table><thead><tr><th>Personel</th><th>TCKN</th>${SUTUN.map(([ad]) => `<th class="s">${k(ad)}</th>`).join('')}</tr></thead><tbody>
 ${liste.map(([c, h]) => `<tr><td>${k(c.ad)}</td><td>${k(c.vkn || '')}</td>${SUTUN.map(([, x]) => `<td class="s">${paraK(x === 'brut' ? h.brut : h[x])}</td>`).join('')}</tr>`).join('')}
 </tbody><tfoot><tr><td colspan="2">Toplam (${liste.length})</td>${SUTUN.map(([, x]) => `<td class="s">${paraK(top[x] || 0)}</td>`).join('')}</tr></tfoot></table>
@@ -197,31 +202,37 @@ ${liste.map(([c, h]) => `<tr><td>${k(c.ad)}</td><td>${k(c.vkn || '')}</td>${SUTU
 <div class="imza"><div>Düzenleyen<br><br>…………………</div><div>Onaylayan<br><br>…………………</div></div><script>window.onload=()=>setTimeout(()=>print(),200)</script></body></html>`;
 }
 
+let bordroAyarYil = 0;
 function bordroAyarBolumu() {
-  const p = bordroParametre();
-  const kutu = (v, ozel) => el('input', Object.assign({ type: 'text', inputmode: 'decimal', class: 'sayi', value: String(v).replace('.', ',') }, ozel || {}));
+  const buYil = +bugun().slice(0, 4), yillar = [...new Set([...Object.keys(H.BORDRO_YILLAR).map(Number), buYil])].sort();
+  const yil = yillar.includes(bordroAyarYil) ? bordroAyarYil : buYil, p = bordroParametre(yil), bekleyen = p.eksik.length > 0;
+  const yilSec = secim(yillar.map(y => ({ d: String(y), a: String(y) })), String(yil)); let kap;
+  yilSec.addEventListener('change', () => { bordroAyarYil = +yilSec.value; kap.replaceWith(bordroAyarBolumu()); });
+  const kutu = (v, ozel) => el('input', Object.assign({ type: 'text', inputmode: 'decimal', class: 'sayi', value: typeof v === 'number' ? String(v).replace('.', ',') : String(v) }, ozel || {}));
   const tl = v => binlikBagla(kutu(v === '' || v == null ? '' : para(v)));   // TL tutarı: binlik ayraçlı (yüzde / yıl / gün kutuları düz kalır)
-  const A = { yil: kutu(p.yil, { inputmode: 'numeric' }), asgariBrut: tl(p.asgariBrut), sgkIsci: kutu(p.sgkIsci), issizIsci: kutu(p.issizIsci), sgkIsveren: kutu(p.sgkIsveren),
+  const A = { asgariBrut: tl(p.asgariBrut), sgkIsci: kutu(p.sgkIsci), issizIsci: kutu(p.issizIsci), sgkIsveren: kutu(p.sgkIsveren),
     tesvikPuan: kutu(p.tesvikPuan), issizIsveren: kutu(p.issizIsveren), tavan: tl(p.tavan), damgaBinde: kutu(p.damgaBinde) };
-  const kt = (p.kidemTavan || []).slice(-2);
-  const kTarih = [0, 1].map(i => el('input', { type: 'date', value: (kt[i] || [])[0] || '' })), kTutar = [0, 1].map(i => tl((kt[i] || [])[1] || ''));
-  const dilimUst = p.dilim.slice(0, 4).map(d => tl(d[0])), dilimOran = p.dilim.map(d => kutu(d[1]));
+  const kt = ['-01-01', '-07-01'].map(g => { const b = yil + g, k = p.kidemTavan.filter(x => x[0] === b).pop(); return [b, k ? k[1] : '']; });
+  const kTarih = kt.map(x => el('input', { type: 'date', value: x[0] })), kTutar = kt.map(x => tl(x[1]));
+  const dilimUst = p.dilim.slice(0, 4).map(d => tl(bekleyen ? '' : d[0])), dilimOran = p.dilim.map(d => kutu(d[1]));
   const kaydet = async deger => {
     try {
-      if (deger === null) { await ayarYaz({ bordro: undefined }); bildir(H.BORDRO_VARSAYILAN.yil + ' varsayılanlarına dönüldü', 'iyi'); ciz(); return; }
+      const Y = Object.assign({}, DB.ayar.bordroYillar), eskiBu = DB.ayar.bordro && (+DB.ayar.bordro.yil || 2026) === yil ? { bordro: undefined } : {};
+      if (deger === null) { delete Y[yil]; await ayarYaz(Object.assign({ bordroYillar: Y }, eskiBu)); bildir(yil + ' varsayılanlarına dönüldü', 'iyi'); ciz(); return; }
       const yeni = deger || Object.assign(Object.fromEntries(Object.entries(A).map(([a, e]) => [a, H.sayiCoz(e.value)])),
-        { dilim: dilimOran.map((e, i) => [i < 4 ? H.sayiCoz(dilimUst[i].value) : 0, H.sayiCoz(e.value)]),
+        { yil, dilim: dilimOran.map((e, i) => [i < 4 ? H.sayiCoz(dilimUst[i].value) : 0, H.sayiCoz(e.value)]),
           kidemTavan: [0, 1].filter(i => kTarih[i].value && H.sayiCoz(kTutar[i].value) > 0).map(i => [kTarih[i].value, H.sayiCoz(kTutar[i].value)]) });
       if (!deger && (yeni.asgariBrut <= 0 || yeni.tavan < yeni.asgariBrut)) throw new Error('Asgari ücret ve SGK tavanını kontrol edin');
-      if (!deger) for (let i = 1; i < 4; i++) if (yeni.dilim[i][0] <= yeni.dilim[i - 1][0]) throw new Error('Gelir vergisi dilim sınırları artan olmalı');
-      await ayarYaz({ bordro: yeni }); bildir('Bordro parametreleri kaydedildi', 'iyi'); ciz();
+      if (!deger) for (let i = 1; i < 4; i++) if (!(yeni.dilim[i - 1][0] > 0) || yeni.dilim[i][0] <= yeni.dilim[i - 1][0]) throw new Error(yil + ' gelir vergisi dilim sınırlarını girin (dördü de dolu ve artan olmalı)');
+      Y[yil] = yeni; await ayarYaz(Object.assign({ bordroYillar: Y }, eskiBu)); bildir(yil + ' bordro parametreleri kaydedildi', 'iyi'); ciz();
     } catch (e) { bildir(e.message, 'hata'); }
   };
-  return el('div', { class: 'bolum form' }, el('div', { class: 'bolum-ust' }, el('h2', null, 'Bordro parametreleri'),
-    el('div', { class: 'dugmeler' }, yoneticiMi() ? dugme(H.BORDRO_VARSAYILAN.yil + ' varsayılanları', () => kaydet(null)) : null, yoneticiMi() ? dugme('Kaydet', () => kaydet(), 'ana') : null)),
-    el('p', { class: 'aciklama' }, 'Bordro ekranındaki hesap bu oranlarla yapılır. Yıl başında asgari ücret, SGK tavanı ve gelir vergisi dilimleri değişir — muhasebecinizle teyit edip güncelleyin. ' +
+  return kap = el('div', { class: 'bolum form' }, el('div', { class: 'bolum-ust' }, el('h2', null, 'Bordro parametreleri'),
+    el('div', { class: 'dugmeler' }, yoneticiMi() ? dugme(yil + ' varsayılanları', () => kaydet(null)) : null, yoneticiMi() ? dugme('Kaydet', () => kaydet(), 'ana') : null)),
+    el('p', { class: 'aciklama' }, 'Her yılın bordrosu o yılın rakamlarıyla hesaplanır. Yıl başında asgari ücret, SGK tavanı ve gelir vergisi dilimleri değişir — muhasebecinizle teyit edin. ' +
       'Teşvik puanı: işveren SGK payından düşülen indirim (ör. 5 puan; sektörünüze uygulanan oranı muhasebecinize sorun).'),
-    el('div', { class: 'satir3' }, alan('Yıl', A.yil), alan('Brüt asgari ücret (₺)', A.asgariBrut), alan('SGK tavanı (₺)', A.tavan)),
+    bekleyen ? el('p', { class: 'uyari-kutu' }, yil + ' için ' + p.eksik.join(', ') + ' programa henüz girilmedi. Resmî Gazete’de yayımlanınca buraya yazıp kaydedin ya da programı güncelleyin; o zamana kadar ' + yil + ' bordrosu işlenmez.') : null,
+    el('div', { class: 'satir3' }, alan('Yıl', yilSec), alan('Brüt asgari ücret (₺)', A.asgariBrut), alan('SGK tavanı (₺)', A.tavan)),
     el('div', { class: 'satir3' }, alan('SGK işçi %', A.sgkIsci), alan('İşsizlik işçi %', A.issizIsci), alan('Damga vergisi (binde)', A.damgaBinde)),
     el('div', { class: 'satir3' }, alan('SGK işveren %', A.sgkIsveren), alan('Teşvik (puan)', A.tesvikPuan), alan('İşsizlik işveren %', A.issizIsveren)),
     el('fieldset', null, el('legend', null, 'Kıdem tazminatı tavanı (Ocak ve Temmuz’da değişir)'), [0, 1].map(i => el('div', { class: 'satir2' }, alan('Geçerlilik başlangıcı', kTarih[i]), alan('Tavan (₺)', kTutar[i])))),
