@@ -156,6 +156,8 @@ const CEP = window.CEP = {
     const a = (TABLO.get(f.kod + '/ayar') || {}).veri || {}, y = x => String(x || '').trim(), adres = y(a.adres).replace(/\s+/g, ' ');
     return { firma: y(a.firmaAdi) || y(f.ad), iletisim: { telefon: y(a.tel), eposta: y(a.eposta), il: y(a.il), adres: (adres && a.ilce ? adres + ' ' + y(a.ilce) : adres).slice(0, 150), vergiDairesi: y(a.vergiDairesi), vergiNo: /^\d{10}$/.test(y(a.vkn)) ? y(a.vkn) : '' } };
   }
+  async function merkezAnahtar() { const l = LIS.anahtar ? await lisansCoz(LIS.anahtar) : null; return l && (!l.makine || l.makine === LIS.kod) ? l : null; }
+  async function merkezOzet(b, c) { return JSON.stringify(b) + (c ? '|' + [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(c.anahtar)))].map(x => x.toString(16).padStart(2, '0')).join('') : ''); }
   const merkezYaz = d => siraya(async () => { LIS = { ...LIS, merkez: { ...(LIS.merkez || {}), ...d } }; await idb('readwrite', s => s.put(LIS, 'cihaz')); });
   const yeniKimlik = () => [...rast(16)].map(x => x.toString(16).padStart(2, '0')).join('');
   async function merkezSor() {
@@ -166,8 +168,8 @@ const CEP = window.CEP = {
       try { const r = await asilFetch(MERKEZ_ADRES + yol, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(g), signal: k.signal, credentials: 'omit', referrerPolicy: 'no-referrer' }); return { durum: r.status, ...(await r.json()) }; } finally { clearTimeout(t); }
     };
     try {
-      const l = LIS.anahtar ? await lisansCoz(LIS.anahtar) : null, c = l && (!l.makine || l.makine === LIS.kod) ? l : null;
-      const ortak = { firma: b.firma, iletisim: b.iletisim, surum: CEP.surum || '', musteri: c ? c.firma : '', lisansli: !!c, bitis: c ? c.bitis : '' };
+      const c = await merkezAnahtar();
+      const ortak = { firma: b.firma, iletisim: b.iletisim, surum: CEP.surum || '', musteri: c ? c.firma : '', lisansli: !!c, bitis: c ? c.bitis : '', ...(c ? { lisans: { bicim: 'HD', anahtar: c.anahtar } } : {}) };
       if (!LIS.merkez || !LIS.merkez.id) await merkezYaz({ id: yeniKimlik() });
       if (!LIS.merkez.token) {
         const r = await iste('/api/lisans/kayit', { kurulumId: LIS.merkez.id, seri: LIS.kod, program: 'HESAPCEP', yuklenme: LIS.ilk, ...ortak });
@@ -179,14 +181,14 @@ const CEP = window.CEP = {
       if (r.durum === 404) { await merkezYaz({ id: yeniKimlik(), token: '', veri: '', imza: '' }); throw new Error('kayıt merkezde yok — yeniden kaydolunacak'); }
       if (!r.ok) throw new Error('kontrol: ' + (r.hata || r.durum));
       if (!(await merkezImza(r, id))) throw new Error('imza doğrulanamadı');
-      await merkezYaz({ veri: r.veri, imza: r.imza, kontrol: gun(), hata: '', ozet: JSON.stringify(b) });
+      await merkezYaz({ veri: r.veri, imza: r.imza, kontrol: gun(), hata: '', ozet: await merkezOzet(b, c) });
     } catch (e) { await merkezYaz({ hata: String(e.name === 'AbortError' ? 'zaman aşımı' : e.message).slice(0, 160) }); }
     finally { mSuruyor = false; }
   }
   async function merkezGerekirse(acilis) {
     if (!MERKEZ_ADRES || !navigator.onLine) return;
     const M = LIS.merkez || {}, d = await lisansDurumu(), gecen = M.kontrol ? gunFark(M.kontrol, gun()) : 999;
-    if (!M.token || !d.yazabilir || gecen < 0 || gecen >= (d.durum === 'lisansli' ? 7 : 1) || (acilis && M.ozet !== JSON.stringify(firmaBilgi()))) {
+    if (!M.token || !d.yazabilir || gecen < 0 || gecen >= (d.durum === 'lisansli' ? 7 : 1) || (acilis && M.ozet !== await merkezOzet(firmaBilgi(), await merkezAnahtar()))) {
       await merkezSor(); if (typeof LISANS !== 'undefined') { LISANS = null; await lisansSerit(); }
     }
   }
@@ -491,7 +493,7 @@ const CEP = window.CEP = {
   const kurulum = () => new Promise(bitti => {
     const bas = () => ekran('Hesap Defteri Cep', 'Kayıtlarınız yalnız bu telefonda, şifreli durur. Bilgisayar ve internet gerekmez.',
       /iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone ? E('p', { class: 'uyari-kutu' }, 'Önce Paylaş → Ana Ekrana Ekle deyin ve programı ana ekrandaki simgeden açın. Safari’de girilen kayıtlar oraya geçmez.') : null,
-      MERKEZ_ADRES ? E('p', { class: 'aciklama kucuk-yazi' }, 'Lisans için firma unvanı, telefon, e-posta, adres ve 10 haneli vergi no yurt dışındaki lisans sunucusuna gönderilir. Cari, fatura, tutar ve TC kimlik no gönderilmez.') : null,
+      MERKEZ_ADRES ? E('p', { class: 'aciklama kucuk-yazi' }, 'Lisans için firma unvanı, telefon, e-posta, adres, 10 haneli vergi no ve varsa lisans anahtarı yurt dışındaki lisans sunucusuna gönderilir. Cari, fatura, tutar ve TC kimlik no gönderilmez.') : null,
       dugme('Yeni başla', pinAl, 'ana'), dugme('Telefon yedeğinden aç', yedekten), E('p', { class: 'aciklama kucuk-yazi' }, 'Bilgisayardaki programdan veri almak için önce "Yeni başla" deyin, sonra Ayarlar → Yedek & Taşıma bölümünü açın.'));
     const pinAl = () => {
       const p1 = pinKutu('Yeni PIN (6-12 rakam)', true), p2 = pinKutu('PIN tekrar', true), d = dugme('Devam', async () => kodGoster(yeniPin(p1, p2)), 'ana');
