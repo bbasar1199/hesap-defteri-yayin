@@ -1139,7 +1139,8 @@
   H.BORDRO_VARSAYILAN = { yil: 2026, asgariBrut: 33030, sgkIsci: 14, issizIsci: 1, sgkIsveren: 21.75, tesvikPuan: 0, issizIsveren: 2, tavan: 297270, damgaBinde: 7.59,
     kidemTavan: [['2026-01-01', 64948.77], ['2026-07-01', 73729.87]],
     dilim: [[190000, 15], [400000, 20], [1500000, 27], [5300000, 35], [0, 40]] };
-  H.BORDRO_YILLAR = { 2026: H.BORDRO_VARSAYILAN, 2027: Object.assign({}, H.BORDRO_VARSAYILAN, { yil: 2027, asgariBrut: 42966, tavan: 386694, eksik: ['gelir vergisi dilimleri'] }) };
+  H.BORDRO_YILLAR = { 2026: H.BORDRO_VARSAYILAN, 2027: Object.assign({}, H.BORDRO_VARSAYILAN, { yil: 2027, asgariBrut: 42966, tavan: 386694,
+    dilim: [[240000, 15], [500000, 20], [1900000, 27], [6700000, 35], [0, 40]] }) };
   H.bordroParam = p => Object.assign({}, H.BORDRO_VARSAYILAN, p || {});
   H.bordroYilParam = (ayar, yil) => {
     yil = +yil; const a = ayar || {}, eski = a.bordro, Y = a.bordroYillar || {};
