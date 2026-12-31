@@ -158,13 +158,12 @@
       (acikListe[k] = acikListe[k] || []).push(b);
     }
     for (const k in acikListe) acikListe[k].sort((a, b) => vadeOf(a).localeCompare(vadeOf(b)) || (a.tarih || '').localeCompare(b.tarih || ''));
-    const avans = new Map();
+    const avans = new Map(), sira = {};   // sira: listenin başındaki kapanmış belgeler bir daha taranmaz (kalan yalnız azalır → sonuç aynı)
     for (const s of serbest) {
-      const liste = acikListe[s.cariId + '|' + (s.tur === 'tahsilat' ? 'satis' : 'gider')] || [];
-      for (const b of liste) {
-        if (s.t <= 0) break;
-        const k = kalan.get(b._id);
-        if (k <= 0) continue;
+      const lk = s.cariId + '|' + (s.tur === 'tahsilat' ? 'satis' : 'gider'), liste = acikListe[lk] || [];
+      for (let i = sira[lk] || 0; i < liste.length && s.t > 0; i++) {
+        const b = liste[i], k = kalan.get(b._id);
+        if (k <= 0) { if (i === (sira[lk] || 0)) sira[lk] = i + 1; continue; }
         const d = Math.min(k, s.t);
         kalan.set(b._id, k - d); s.t -= d;
       }
@@ -383,6 +382,10 @@
       let ay = (kaydir(t.vade, false) || '').slice(0, 7); if (ay < buAy) ay = buAy;
       const i = idx.get(ay); if (i !== undefined) satir[i].planCikis += H.kurus(t.toplam);
     }
+    for (const t of H.tekrarBeklenen(db, bugun, aylar[aylar.length - 1] + '-31')) {
+      let ay = (kaydir(t.vade, t.giris) || '').slice(0, 7); if (ay < buAy) ay = buAy;
+      const i = idx.get(ay); if (i !== undefined) { if (t.giris) satir[i].planGiris += t.tutar; else satir[i].planCikis += t.tutar; }
+    }
     let bakiye = oncesi;
     for (const s of satir) {
       s.net = s.giris - s.cikis + s.planGiris - s.planCikis;
@@ -417,6 +420,53 @@
     return new Map((db.cariler || []).map(c => [c._id, { bakiye: bak.get(c._id) || 0, gecikmis: 0, gecikmisToplam: 0, ...gec.get(c._id) }]));
   };
 
+  H.tekrarBeklenen = (db, bugun, bit) => {
+    const r = [], cari = new Map((db.cariler || []).map(c => [c._id, c])), ay = db.ayar || {};
+    const olusan = new Set(); for (const b of db.belgeler || []) if (b.tekrarId && !b.iptal) olusan.add(b.tekrarId + '|' + b.tarih);
+    for (const t of db.tekrarlar || []) {
+      if (t.pasif || !t.sonraki || !t.sablon) continue;
+      const tutar = H.belgeTutarK(t.sablon).toplam; if (!(tutar > 0)) continue;
+      const c = cari.get(t.sablon.cariId), gun = c && c.vadeGun != null && c.vadeGun !== '' ? +c.vadeGun || 0 : t.tip === 'satis' ? +ay.satisVadeGun || 0 : t.tip === 'alis' ? +ay.alisVadeGun || 0 : 0;
+      for (let d = t.sonraki, n = 0; d <= bit && (!t.bitis || d <= t.bitis) && n < 400; d = H.tekrarIleri(d, t.periyot, t.gun), n++)
+        if (!olusan.has(t._id + '|' + d)) r.push({ ad: t.ad || 'Tekrarlayan işlem', tarih: d, vade: gun ? H.gunEkle(d, gun) : d, giris: t.sablon.tur === 'satis', tutar, cariId: t.sablon.cariId || '' });
+    }
+    return r;
+  };
+  H.nakitGunluk = (db, bugun, gun, senaryo) => {
+    const n = gun || 30, bit = H.gunEkle(bugun, n), sn = senaryo || {}, gunler = [], idx = new Map();
+    for (let i = 0; i <= n; i++) { const t = H.gunEkle(bugun, i); idx.set(t, i); gunler.push({ tarih: t, giris: 0, cikis: 0, bakiye: 0, kalemler: [] }); }
+    const r = { bas: 0, gunler, acik: null, gecikmisAlacak: 0, gecikmisBorc: 0 };
+    const ad = new Map((db.cariler || []).map(c => [c._id, c.ad])), hesap = new Map((db.hesaplar || []).map(a => [a._id, a])), nakit = id => H.nakitHesapMi(hesap.get(id));
+    const ekle = (vade, giris, tutar, kalem) => {
+      const kay = +(giris ? sn.tahsilatGecikme : sn.odemeErteleme) || 0, v = kay && vade ? H.gunEkle(vade, kay) : vade;
+      if (!v || v < bugun) { if (giris) r.gecikmisAlacak += tutar; else r.gecikmisBorc += tutar; return; }
+      const g = gunler[idx.get(v)]; if (!g) return;
+      if (giris) g.giris += tutar; else g.cikis += tutar;
+      g.kalemler.push(Object.assign({ giris, tutar }, kalem));
+    };
+    for (const a of db.hesaplar || []) if (H.nakitHesapMi(a)) r.bas += H.kurus(a.acilis);
+    for (const h of db.hareketler || []) {
+      if (h.iptal) continue;
+      const tt = H.kurus(h.tutar), t = h.tur === 'tahsilat' ? (nakit(h.hesapId) ? tt : 0) : h.tur === 'odeme' ? (nakit(h.hesapId) ? -tt : 0)
+        : h.tur === 'virman' ? (nakit(h.hedefHesapId) ? tt : 0) - (nakit(h.hesapId) ? tt : 0) : 0;
+      if (!t) continue;
+      if ((h.tarih || '') <= bugun) { r.bas += t; continue; }
+      const g = gunler[idx.get(h.tarih)]; if (!g) continue;   // ileri tarihli girilmiş gerçek hareket (senaryo kaydırmaz)
+      if (t > 0) g.giris += t; else g.cikis -= t;
+      g.kalemler.push({ giris: t > 0, tutar: Math.abs(t), ad: h.aciklama || 'İleri tarihli hareket', cari: ad.get(h.cariId) || '' });
+    }
+    const d = H.dagitim(db);
+    for (const b of H.etkinBelgeler(db).concat(d.sanal)) {
+      const k = d.kalan.get(b._id) || 0; if (k <= 0) continue;
+      for (const p of H.vadeParcalari(b, k)) ekle(p.vade, b.tur === 'satis', p.kalan, { ad: b.no || b.kategori || 'Belge', cari: ad.get(b.cariId) || '', belgeId: b.devir ? '' : b._id });
+    }
+    for (const c of H.cekDurumlari(db)) if (c.acik) ekle(c.vade, c.yon === 'alinan', c.kalan, { ad: 'Çek / senet ' + ((c.hareket && c.hareket.cek || {}).no || ''), cari: ad.get((c.hareket || {}).cariId) || '' });
+    for (const kd of H.krediDurumlari(db)) for (const t of kd.taksitler) if (!t.odendi) ekle(t.vade, false, H.kurus(t.toplam), { ad: (kd.kredi.ad || 'Kredi') + ' taksiti', cari: '' });
+    for (const t of H.tekrarBeklenen(db, bugun, bit)) ekle(t.vade < bugun ? bugun : t.vade, t.giris, t.tutar, { ad: t.ad + ' (tekrarlayan)', cari: ad.get(t.cariId) || '', tekrar: true });   // zamanı geçmiş tekrar bugüne yazılır
+    let bak = r.bas;
+    for (const g of gunler) { bak += g.giris - g.cikis; g.bakiye = bak; if (bak < 0 && !r.acik) r.acik = g; }
+    return r;
+  };
   H.nakitUyari = (db, bugun, ileri) => { const r = H.nakitAkisi(db, bugun, 0, ileri || 3); const x = r.find(s => s.bakiye < 0); return x ? { ay: x.ay, bakiye: x.bakiye } : null; };
   H.cariRisk = (db, cariId, haricBelgeId) => {
     const c = (db.cariler || []).find(x => x._id === cariId); if (!c) return { limit: 0, bakiye: 0 };
@@ -577,25 +627,75 @@
       if (sayisal.length >= 3) { sut.borc = sayisal[0]; sut.alacak = sayisal[1]; delete sut.tutar; }
     }
     const r = [];
-    for (const s of veri) {
-      const tarih = H.tarihCoz(s[sut.tarih]);
-      if (!tarih) continue;
+    const okunamayan = [];   // tutarı ya da tarihi çıkmayan dolu satırlar (sıra no yapıştırılan metindeki dolu satır sırasıdır)
+    for (let i = 0; i < veri.length; i++) {
+      const s = veri[i], tarih = H.tarihCoz(s[sut.tarih]);
+      if (!tarih) { if (s.some(x => sayiMi(x))) okunamayan.push(bas + 2 + i); continue; }
       let t = 0;
       if (sut.tutar !== undefined) t = H.kurus(H.sayiCoz(s[sut.tutar]));
       else t = H.kurus(H.sayiCoz(s[sut.alacak]) ) - H.kurus(Math.abs(H.sayiCoz(s[sut.borc])));
-      if (!t) continue;
+      if (!t) { okunamayan.push(bas + 2 + i); continue; }
       r.push({ tarih, aciklama: String(s[sut.aciklama] || '').replace(/\s+/g, ' ').trim(), tutar: t, bakiye: sut.bakiye !== undefined ? H.kurus(H.sayiCoz(s[sut.bakiye])) : null });
     }
+    if (okunamayan.length) Object.defineProperty(r, 'okunamayan', { value: okunamayan, enumerable: false });
     return r;
   };
+  const tarihYaz = t => String(t || '').split('-').reverse().join('.');
   H.MASRAF_KELIME = /masraf|komisyon|ücret|ucret|bsmv|kart aidat|hesap işletim|işlem bedeli|eft ücr|havale ücr|faiz/i;
+  H.ekstreKalip = a => String(a || '').toLocaleLowerCase('tr-TR').split(/[^\p{L}\d]+/u).filter(w => w.length > 1 && !/\d/.test(w)).join(' ');
+  H.EKSTRE_GENEL = new Set(('gelen giden eft fast havale virman pos odeme ödeme odemesi ödemesi para transfer transferi hesap hesaba hesabından hesabindan banka bankası bankasi ucret ücret ücreti ucreti masraf masrafı masrafi ' +
+    'no ref dekont tl try internet mobil sube şube şubesi subesi atm kart kartı karti gonderen gönderen alici alıcı aciklama açıklama islem işlem işlemi islemi swift iban tr bedeli tahsilat tahsilatı').split(' '));
+  H.ekstreOgren = db => {
+    const m = new Map(), belge = new Map((db.belgeler || []).map(b => [b._id, b])), cariVar = new Set((db.cariler || []).filter(c => !c.arsiv).map(c => c._id));
+    for (const h of db.hareketler || []) {
+      if (h.iptal || !h.ekstreAnahtar || (h.tur !== 'tahsilat' && h.tur !== 'odeme')) continue;
+      const kalip = H.ekstreKalip(h.aciklama); if (kalip.length < 6 || !kalip.split(' ').some(w => !H.EKSTRE_GENEL.has(w))) continue;   // "gelen eft" kimseyi göstermez
+      const b = belge.get(h.belgeId), giris = h.tur === 'tahsilat';
+      const v = h.cariId ? (cariVar.has(h.cariId) ? { islem: h.tur, cariId: h.cariId, kategori: '' } : null)
+        : b && !b.cariId && b.kategori ? { islem: giris ? 'gelir' : 'gider', cariId: '', kategori: b.kategori } : null;
+      if (!v) continue;
+      const k = (giris ? '+' : '-') + '|' + kalip, e = m.get(k);
+      if (e === undefined) m.set(k, v); else if (e && (e.islem !== v.islem || e.cariId !== v.cariId || e.kategori !== v.kategori)) m.set(k, null);
+    }
+    return m;
+  };
+  H.faturaGrubu = (acik, tutar) => {
+    let t = 0, on = null;
+    for (let i = 0; i < acik.length && t < tutar; i++) { t += acik[i].k; if (t === tutar && i > 0) on = acik.slice(0, i + 1); }
+    const l = acik.filter(x => x.k < tutar).slice(0, 16), bulunan = [];
+    const ara = (i, kalan, sec) => {
+      if (bulunan.length > 2) return;
+      if (!kalan) { if (sec.length > 1) bulunan.push(sec); return; }
+      if (sec.length === 4) return;
+      for (let j = i; j < l.length; j++) if (l[j].k <= kalan) ara(j + 1, kalan - l[j].k, sec.concat([l[j]]));
+    };
+    ara(0, tutar, []);
+    if (on) return bulunan.some(s => s.length !== on.length || s.some(x => !on.includes(x))) ? null : on;   // aynı toplamı veren BAŞKA grup varsa kullanıcı seçer
+    return bulunan.length === 1 ? bulunan[0] : null;
+  };
+  H.acikFaturalar = (db, cariId, yon) => { const d = H.dagitim(db); return H.etkinBelgeler(db).filter(b => b.tur === yon && b.cariId === cariId && !H.iadeMi(b)).map(b => ({ b, k: d.kalan.get(b._id) || 0 }))
+    .filter(x => x.k > 0).sort((p, q) => String(p.b.vade || p.b.tarih).localeCompare(String(q.b.vade || q.b.tarih)) || String(p.b.no || '').localeCompare(String(q.b.no || ''))); };
   H.ekstreOner = (db, hesapId, satirlar) => {
     const gunFark = (a, b) => Math.abs((new Date(a + 'T12:00:00Z') - new Date(b + 'T12:00:00Z')) / 864e5);
     const kullanilan = new Set();
     const mevcut = (db.hareketler || []).filter(h => !h.iptal && (h.hesapId === hesapId || h.hedefHesapId === hesapId));
     const anahtar = s => s.tarih + '|' + s.tutar + '|' + s.aciklama;
-    const aktarilmis = new Set(mevcut.map(h => h.ekstreAnahtar).filter(Boolean));
+    const aktarilmis = new Map(), gruplar = new Map(), yarim = new Map();
+    const say = an => aktarilmis.set(an, (aktarilmis.get(an) || 0) + 1);
+    for (const h of mevcut) {
+      if (!h.ekstreAnahtar) continue;
+      if (!h.ekstreGrup) { say(h.ekstreAnahtar); continue; }
+      const g = gruplar.get(h.ekstreGrup) || gruplar.set(h.ekstreGrup, { anahtar: h.ekstreAnahtar, net: 0 }).get(h.ekstreGrup);
+      g.net += H.hareketHesapEtki(h, hesapId);
+    }
+    for (const [grup, g] of gruplar) {
+      const tutar = parseInt(g.anahtar.split('|')[1], 10);
+      if (!(tutar === tutar) || g.net === tutar) say(g.anahtar); else (yarim.get(g.anahtar) || yarim.set(g.anahtar, []).get(g.anahtar)).push({ grup, eksik: tutar - g.net, yazilan: g.net });
+    }
+    const ogrenilen = H.ekstreOgren(db), bagli = new Set();   // bagli: bu ekstrede bir satıra verilmiş fatura ikinci satıra önerilmez
     const cariler = (db.cariler || []).filter(c => !c.arsiv);
+    const cariP = cariler.map(x => ({ x, vkn: x.vkn ? String(x.vkn) : '', p: String(x.ad || '').toLocaleLowerCase('tr-TR').split(/\s+/).filter(w => w.length >= 3 && !/^(ltd|şti|sti|a\.ş\.|aş|san|tic|ve)\.?$/.test(w)) }))
+      .sort((a, b) => String(b.x.ad || '').length - String(a.x.ad || '').length);
     let acikListe = null;
     const acik = () => {
       if (acikListe) return acikListe;
@@ -604,32 +704,50 @@
     };
     const belgeBul = (s, cariId) => {
       const yon = s.tutar > 0 ? 'satis' : 'gider', a = String(s.aciklama || '').toLocaleLowerCase('tr-TR'), mut = Math.abs(s.tutar);
-      const aday = acik().filter(x => x.b.tur === yon && (!cariId || x.b.cariId === cariId));
+      const aday = acik().filter(x => x.b.tur === yon && !bagli.has(x.b._id) && (!cariId || x.b.cariId === cariId));
       const noyla = aday.find(x => x.b.no && a.includes(String(x.b.no).toLocaleLowerCase('tr-TR')));
       if (noyla) return { x: noyla, neden: noyla.b.no + ' numarası açıklamada geçiyor' };
       const tam = aday.filter(x => x.k === mut).sort((p, q) => String(p.b.vade || p.b.tarih).localeCompare(String(q.b.vade || q.b.tarih)));
       if (tam.length && (cariId || tam.length === 1)) return { x: tam[0], neden: tam[0].b.no + ' faturasının kalanıyla birebir' + (tam.length > 1 ? ' (aynı tutarda ' + tam.length + ' fatura var, en eskisi)' : '') };
       return null;
     };
-    return satirlar.map(s => {
+    const cariAdi = id => ((db.cariler || []).find(c => c._id === id) || {}).ad || '';
+    const cariye = (o, s, cariId, neden) => {
+      const e = belgeBul(s, cariId); Object.assign(o, { islem: s.tutar > 0 ? 'tahsilat' : 'odeme', cariId, neden: neden + (e ? ' · ' + e.neden : ''), belgeId: e ? e.x.b._id : '', belgeNo: e ? e.x.b.no : '' });
+      if (e) { bagli.add(e.x.b._id); return o; }
+      const yon = s.tutar > 0 ? 'satis' : 'gider', g = H.faturaGrubu(acik().filter(x => x.b.tur === yon && x.b.cariId === cariId && !bagli.has(x.b._id))
+        .sort((p, q) => String(p.b.vade || p.b.tarih).localeCompare(String(q.b.vade || q.b.tarih))), Math.abs(s.tutar));
+      if (g) { o.dagit = g.map(x => ({ belgeId: x.b._id, no: x.b.no, tutar: x.k })); o.neden += ' · ' + g.length + ' faturanın toplamıyla birebir'; for (const x of g) bagli.add(x.b._id); }
+      return o;
+    };
+    const oner = s => {
       const o = { anahtar: anahtar(s), islem: '', cariId: '', kategori: '', neden: '' };
-      if (aktarilmis.has(o.anahtar)) return Object.assign(o, { islem: 'atla', neden: 'Daha önce aktarıldı' });
-      const es = mevcut.find(h => !kullanilan.has(h._id) && H.hareketHesapEtki(h, hesapId) === s.tutar && gunFark(h.tarih, s.tarih) <= 3);
-      if (es) { kullanilan.add(es._id); return Object.assign(o, { islem: 'atla', neden: 'Programda zaten var (' + (es.aciklama || es.tarih) + ')' }); }
-      const a = String(s.aciklama || '').toLocaleLowerCase('tr-TR');
-      if (s.tutar < 0 && H.MASRAF_KELIME.test(a)) return Object.assign(o, { islem: 'gider', kategori: 'Banka Masrafı', neden: 'Banka masrafı' });
-      const c = cariler.find(x => x.vkn && a.includes(x.vkn)) || cariler.filter(x => {
-        const p = String(x.ad || '').toLocaleLowerCase('tr-TR').split(/\s+/).filter(w => w.length >= 3 && !/^(ltd|şti|sti|a\.ş\.|aş|san|tic|ve)\.?$/.test(w));
-        return p.length && p.filter(w => a.includes(w)).length >= Math.min(2, p.length);
-      }).sort((x, y) => y.ad.length - x.ad.length)[0];
-      if (c) {
-        const e = belgeBul(s, c._id);
-        return Object.assign(o, { islem: s.tutar > 0 ? 'tahsilat' : 'odeme', cariId: c._id, neden: 'Cari adı geçiyor' + (e ? ' · ' + e.neden : ''), belgeId: e ? e.x.b._id : '', belgeNo: e ? e.x.b.no : '' });
+      if (aktarilmis.get(o.anahtar) > 0) { aktarilmis.set(o.anahtar, aktarilmis.get(o.anahtar) - 1); return Object.assign(o, { islem: 'atla', neden: 'Daha önce aktarıldı' }); }
+      const y = yarim.get(o.anahtar);
+      if (y && y.length) {   // önceki aktarma yarıda kalmış: yalnız EKSİK kısım önerilir, aynı gruba yazılır
+        const e = y.shift(), para_ = k => (Math.abs(k) / 100).toFixed(2).replace('.', ',');
+        Object.assign(o, { grup: e.grup, kalanTutar: e.eksik, supheli: true, onNot: 'YARIM KALMIŞ AKTARMA: ' + para_(s.tutar) + ' ₺ satırın ' + para_(e.yazilan) + ' ₺ kısmı kayıtlı, ' + para_(e.eksik) + ' ₺ eksik' });
+        if ((e.eksik > 0) !== (s.tutar > 0)) return Object.assign(o, { islem: e.eksik < 0 ? 'gider' : 'gelir', kategori: e.eksik < 0 ? 'Banka Masrafı' : 'Diğer Gelir', neden: 'banka kesintisi yazılmamış görünüyor' });
+        s = Object.assign({}, s, { tutar: e.eksik });
       }
+      const a = String(s.aciklama || '').toLocaleLowerCase('tr-TR');
+      const c = (cariP.find(k => k.vkn && a.includes(k.vkn)) || cariP.find(k => k.p.length && k.p.filter(w => a.includes(w)).length >= Math.min(2, k.p.length)) || {}).x;
+      const es = mevcut.filter(h => !h.ekstreAnahtar && !kullanilan.has(h._id) && H.hareketHesapEtki(h, hesapId) === s.tutar && gunFark(h.tarih, s.tarih) <= 3 && !(c && h.cariId && h.cariId !== c._id))
+        .sort((x, y) => (c ? (y.cariId === c._id) - (x.cariId === c._id) : 0) || gunFark(x.tarih, s.tarih) - gunFark(y.tarih, s.tarih))[0];
+      if (es) {
+        kullanilan.add(es._id); const kesin = (c && es.cariId === c._id) || (es.tarih === s.tarih && !es.cariId);
+        return Object.assign(o, { islem: 'atla', supheli: !kesin, neden: (kesin ? 'Programda zaten var (' : 'Aynı tutarda kayıt var, aynı işlem mi kontrol edin (') + [tarihYaz(es.tarih), cariAdi(es.cariId), es.aciklama].filter(Boolean).join(' · ') + ')' });
+      }
+      const og = c ? null : ogrenilen.get((s.tutar > 0 ? '+' : '-') + '|' + H.ekstreKalip(s.aciklama));
+      if (og) return og.cariId ? cariye(o, s, og.cariId, 'Önceki aktarmada bu açıklamaya ' + cariAdi(og.cariId) + ' seçilmişti') : Object.assign(o, { islem: og.islem, kategori: og.kategori, neden: 'Önceki aktarmada böyle seçilmişti' });
+      if (s.tutar < 0 && H.MASRAF_KELIME.test(a)) return Object.assign(o, { islem: 'gider', kategori: 'Banka Masrafı', neden: 'Banka masrafı' });
+      if (c) return cariye(o, s, c._id, 'Cari adı geçiyor');
       { const e = belgeBul(s, '');   // cari adı geçmiyor: tutar tek bir açık faturanın kalanıyla birebir tutuyorsa onu öner
+        if (e && e.x.b.cariId) bagli.add(e.x.b._id);
         if (e && e.x.b.cariId) return Object.assign(o, { islem: s.tutar > 0 ? 'tahsilat' : 'odeme', cariId: e.x.b.cariId, neden: e.neden + ' — cari buradan bulundu, kontrol edin', belgeId: e.x.b._id, belgeNo: e.x.b.no }); }
       return Object.assign(o, { islem: s.tutar > 0 ? 'tahsilat' : 'gider', kategori: s.tutar > 0 ? '' : 'Diğer Gider', neden: 'Eşleşme yok — kontrol edin' });
-    });
+    };
+    return satirlar.map(s => { const o = oner(s); if (o.onNot) o.neden = o.onNot + (o.neden ? ' · ' + o.neden : ''); return o; });
   };
 
   H.fisCoz = metin => {
@@ -704,6 +822,45 @@
     }
     r.okunan = [r.firma, r.vkn, r.tarih, r.no, r.toplam, r.kdv].filter(Boolean).length;
     return r;
+  };
+
+  H.fisSatirlari = (f, varsKdv) => (f.kalemler || []).map(k => {
+    const s = { aciklama: k.ad, miktar: k.miktar, birim: 'Adet', fiyat: Math.round(k.tutar / (k.miktar || 1)) / 100, kdv: k.oran != null ? k.oran : varsKdv };
+    return H.kurus(s.miktar * s.fiyat) === k.tutar ? s : Object.assign(s, { aciklama: k.ad + ' (' + String(k.miktar).replace('.', ',') + ' adet)', miktar: 1, fiyat: k.tutar / 100 });
+  });
+
+  H.KALEM_BIRIM = /^(adet|ad|kg|kilo|gr|gram|ton|lt|litre|m|metre|m2|m²|m3|m³|paket|koli|kutu|çuval|cuval|saat|gün|gun|ay|takım|takim|set|çift|top|rulo|şişe|teneke|palet|kasa|düzine)\.?$/i;
+  H.kalemCoz = (metin, urunler) => {
+    const t = H.metinTablo(metin); if (!t.length) return [];
+    const kucuk = x => String(x || '').trim().toLocaleLowerCase('tr-TR'), sayiMi = x => /^[-+]?\s*(\d{1,3}(\.\d{3})+|\d+)([.,]\d+)?\s*(₺|tl|%)?$/i.test(String(x || '').trim());   // "12,3,4" sayı DEĞİL
+    const DESEN = [['fiyat', /fiyat/], ['tutar', /tutar|toplam/], ['kdv', /kdv/], ['isk', /isk|indirim/], ['birim', /^birim|ölçü/], ['miktar', /miktar|adet|mikt/], ['urun', /barkod|kod|ürün|urun|stok|malzeme|hizmet|açıklama|aciklama|cinsi|^ad/]];
+    const sut = {}, bas = t[0].map(kucuk); let basVar = false;
+    if (!bas.some(sayiMi)) { bas.forEach((x, i) => { const d = DESEN.find(([a, r]) => r.test(x) && (a === 'urun' || sut[a] === undefined)); if (!d) return; if (d[0] === 'urun') (sut.urun = sut.urun || []).push(i); else sut[d[0]] = i; }); basVar = !!sut.urun && sut.miktar !== undefined; }
+    const fiyatDahil = basVar && sut.fiyat !== undefined ? (/dahil/.test(bas[sut.fiyat]) ? true : /hariç|haric/.test(bas[sut.fiyat]) ? false : undefined) : undefined;
+    const aktif = (urunler || []).filter(u => !u.arsiv), kod = new Map(), adlar = new Map();
+    for (const u of aktif) { for (const k of [u.barkod, u.kod]) if (kucuk(k) && !kod.has(kucuk(k))) kod.set(kucuk(k), u); if (!adlar.has(kucuk(u.ad))) adlar.set(kucuk(u.ad), u); }
+    const bulUrun = x => kod.get(kucuk(x)) || adlar.get(kucuk(x)) || null;
+    return t.slice(basVar ? 1 : 0).map((r, i) => {
+      const o = { satir: i + 1 + (basVar ? 1 : 0), ara: '', urun: null, miktar: 1, birim: '', fiyat: null, kdv: null, isk: 0, hata: '' };
+      let aday;
+      if (basVar) {
+        aday = sut.urun.map(j => r[j]).filter(x => String(x || '').trim());
+        const al = a => sut[a] !== undefined && String(r[sut[a]] || '').trim() ? String(r[sut[a]]) : null;
+        const s = a => { let v = al(a); if (v == null) return null; v = v.replace('%', '').trim(); if (!sayiMi(v)) { o.hata = a + ' okunamadı'; return null; } return H.sayiCoz(v); };
+        const m = s('miktar'); if (m != null) o.miktar = m; else if (!o.hata) o.hata = 'miktar boş';
+        o.fiyat = s('fiyat'); o.kdv = s('kdv'); o.isk = s('isk') || 0; o.birim = al('birim') || '';
+        if (o.kdv != null && o.kdv > 0 && o.kdv < 1) o.kdv = Math.round(o.kdv * 100);   // Excel yüzde hücresi 0,20 olarak kopyalanır
+        if (fiyatDahil !== undefined) o.fiyatDahil = fiyatDahil;
+      } else {
+        const ilk = r.findIndex(x => String(x || '').trim()); aday = [r[ilk]]; const sayilar = [];
+        r.slice(ilk + 1).forEach(x => { if (!String(x || '').trim()) return; if (sayiMi(x)) sayilar.push(H.sayiCoz(String(x).replace('%', ''))); else if (H.KALEM_BIRIM.test(String(x).trim())) o.birim = String(x).trim(); else if (!sayilar.length) aday.push(x); });
+        if (sayilar.length) o.miktar = sayilar[0]; if (sayilar.length > 1) o.fiyat = sayilar[1];
+      }
+      for (const x of aday) if ((o.urun = bulUrun(x))) break;
+      o.ara = String((aday.find(x => !sayiMi(x)) || aday[0] || '')).trim();
+      if (!o.hata && !o.ara) o.hata = 'ürün yazılmamış'; if (!o.hata && !(o.miktar > 0)) o.hata = 'miktar okunamadı';
+      return o;
+    }).filter(o => o.ara || o.fiyat);
   };
 
   H.metinTablo = metin => {

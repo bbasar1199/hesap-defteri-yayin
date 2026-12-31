@@ -1,6 +1,7 @@
 
 async function topluEkle(tablo, kayitlar) {
   const zaman = new Date().toISOString();
+  kendiYazimEkle(zaman);
   for (const k of kayitlar) { if (!k._id) k._id = yeniId(); k._d = zaman; }
   for (let deneme = 0; deneme < 4; deneme++) {
     const liste = DB[tablo].concat(kayitlar);

@@ -158,6 +158,7 @@ const RAPOR_CIZ = {
       kap.replaceChildren(
         eksi ? el('p', { class: 'uyari-kutu' }, '⚠ ' + ayAdi(eksi.ay) + ' sonunda kasa + banka tahmini ' + paraK(eksi.bakiye) + ' ₺ — eksiye düşüyor. Tahsilatları öne almayı ya da ödemeleri ertelemeyi düşünün.')
           : senaryoVar ? el('p', { class: 'aciklama' }, '✓ Bu senaryoda kasa + banka eksiye düşmüyor (en düşük ay sonu ' + paraK(enDusuk) + ' ₺).') : null,
+        nakitGunlukBolum(H.nakitGunluk(DB, g, 30, sn), g),
         grafik.bolum,
         el('p', { class: 'aciklama' }, 'Vadesi geçmiş ama henüz tahsil edilmemiş/ödenmemiş tutarlar bu aya yazılır.'),
         el('div', { class: 'bolum-ust liste-ust' }, el('h2', null, 'Aylık döküm'), dugme('Excel', () => csvIndir('nakit-akisi', kolonlar, r))),

@@ -9,6 +9,7 @@ function belgeKopya(b) {
 const TEKRAR_SABLON_ALAN = ['tur', 'altTur', 'cariId', 'kategori', 'aciklama', 'satirlar', 'kdvDahil', 'depoId', 'tevkifatKod', 'tevkifatOran', 'kesinti'];   // kesinti: müstahsil stopajı
 async function tekrarForm(kaynak) {
   const yeni = !kaynak._id;
+  if (yeni && (H.dovizli(kaynak.belge) || H.iadeMi(kaynak.belge))) { bildir('Dövizli ve iade belgeleri tekrarlanamaz (kur her ay değişir) — belgeyi “Çoğalt” ile açın', 'hata'); return; }
   const t = yeni ? (() => {
     const b = kaynak.belge, tip = belgeTip(b);
     const sablon = {}; for (const a of TEKRAR_SABLON_ALAN) if (b[a] !== undefined) sablon[a] = JSON.parse(JSON.stringify(b[a]));
@@ -48,7 +49,9 @@ async function tekrarOlustur(liste) {
     let son = null;
     for (const tarih of z.tarihler) {
       try {
-        const b = Object.assign(JSON.parse(JSON.stringify(t.sablon)), { tarih, tekrarId: t._id });
+        const bid = 'tk' + t._id + tarih.replace(/-/g, '');
+        if (bul('belgeler', bid)) { son = tarih; continue; }
+        const b = Object.assign(JSON.parse(JSON.stringify(t.sablon)), { _id: bid, tarih, tekrarId: t._id });
         const g = vadeGunu(t.tip, bul('cariler', b.cariId));
         b.vade = g ? H.gunEkle(tarih, g) : tarih;
         b.no = H.sonrakiNo(DB.belgeler.filter(x => belgeTip(x) === t.tip), T.onek, tarih.slice(0, 4));
@@ -56,7 +59,7 @@ async function tekrarOlustur(liste) {
       } catch (e) { hatalar.push(t.ad + ' (' + tarihG(tarih) + '): ' + e.message); break; }
     }
     if (son) {
-      const g = bul('tekrarlar', t._id) || t;
+      const g = JSON.parse(JSON.stringify(bul('tekrarlar', t._id) || t));   // canlı tablodaki kayıt değil KOPYA değiştirilir
       g.sonOlusan = son; g.sonraki = H.tekrarIleri(son, g.periyot, g.gun);
       await kayitYaz('tekrarlar', g);
     }
@@ -874,6 +877,7 @@ RAPOR_CIZ.defterbeyan = k => {
 async function topluDegistir(tablo, degistir) {
   for (let deneme = 0; deneme < 4; deneme++) {
     const liste = JSON.parse(JSON.stringify(DB[tablo])); let sayi = 0; const zaman = new Date().toISOString();
+    kendiYazimEkle(zaman);
     for (const x of liste) if (degistir(x)) { x._d = zaman; sayi++; }
     if (!sayi) return 0;
     const c = await api(`/api/kaydet?firma=${FIRMA}&tablo=${tablo}&surum=${SURUM[tablo] || 0}`, liste);
@@ -924,27 +928,32 @@ async function topluHatirlatma() {
   const dur = H.cariDurumlari(DB, bugun());
   const adaylar = DB.cariler.filter(c => !c.arsiv && (dur.get(c._id) || {}).gecikmis > 0).sort((a, b) => dur.get(b._id).gecikmis - dur.get(a._id).gecikmis);
   if (!adaylar.length) { bildir('Vadesi geçmiş alacak yok', 'iyi'); return; }
-  const kutular = adaylar.map(c => ({ c, k: el('input', { type: 'checkbox', checked: !!c.eposta, disabled: !c.eposta }) }));
+  const sonGonderim = (DB.ayar.otoHatirlatmaKayit || {}).cariler || {}, yeni_ = c => sonGonderim[c._id] && H.gunFarki(sonGonderim[c._id], bugun()) < (+otoAyar().aralik || 7);   // yakında hatırlatıldı
+  const kutular = adaylar.map(c => ({ c, k: el('input', { type: 'checkbox', checked: !!c.eposta && !yeni_(c), disabled: !c.eposta }) }));
   const sablon = el('textarea', { rows: 6, 'data-enter-yok': '1' }, 'Sayın {AD},\n{TARIH} itibarıyla hesabınızda {BAKIYE} TL borç bakiyesi, bunun {GECIKMIS} TL\'si vadesi geçmiş tutardır.\nÖdemeniz için şimdiden teşekkür ederiz.\n\n' + (DB.ayar.firmaAdi || '') + (DB.ayar.tel ? '\n' + DB.ayar.tel : ''));
   const durum = el('p', { class: 'aciklama' });
-  const liste = el('div', { class: 'tablo-kap aktar-onizle' }, el('table', { class: 'liste' }, el('thead', null, el('tr', null, el('th', null, ''), el('th', null, 'Cari'), el('th', null, 'E-posta'), el('th', { class: 'sag' }, 'Bakiye'), el('th', { class: 'sag' }, 'Vadesi geçmiş'))),
+  const liste = el('div', { class: 'tablo-kap aktar-onizle' }, el('table', { class: 'liste' }, el('thead', null, el('tr', null, el('th', null, ''), el('th', null, 'Cari'), el('th', null, 'E-posta'), el('th', { class: 'sag' }, 'Bakiye'), el('th', { class: 'sag' }, 'Vadesi geçmiş'), el('th', null, 'Son hatırlatma'))),
     el('tbody', null, kutular.map(({ c, k }) => el('tr', null, el('td', null, k), el('td', null, c.ad), el('td', null, c.eposta || el('span', { class: 'eksi' }, 'yok')),
-      el('td', { class: 'sag' }, paraK(dur.get(c._id).bakiye)), el('td', { class: 'sag' }, paraK(dur.get(c._id).gecikmis)))))));
+      el('td', { class: 'sag' }, paraK(dur.get(c._id).bakiye)), el('td', { class: 'sag' }, paraK(dur.get(c._id).gecikmis)), el('td', { class: yeni_(c) ? 'eksi' : '' }, sonGonderim[c._id] ? tarihG(sonGonderim[c._id]) : '—'))))));
   await pencere('Toplu Vade Hatırlatması', el('div', { class: 'form' },
-    el('p', { class: 'aciklama' }, 'Vadesi geçmiş alacağı olan cariler. E-posta adresi olanlara aşağıdaki metin kişiye göre doldurularak gider ({AD}, {TARIH}, {BAKIYE}, {GECIKMIS}).'),
+    el('p', { class: 'aciklama' }, 'Vadesi geçmiş alacağı olan cariler. E-posta adresi olanlara aşağıdaki metin kişiye göre doldurularak gider ({AD}, {TARIH}, {BAKIYE}, {GECIKMIS}).' + (adaylar.some(yeni_) ? ' Son ' + (+otoAyar().aralik || 7) + ' gün içinde hatırlatılanlar işaretsiz gelir.' : '')),
     liste, alan('Mesaj', sablon), durum),
   [{ ad: 'Vazgeç' }, { ad: '✉ Seçilenlere gönder', tur: 'ana', tik: async () => {
     const secili = kutular.filter(x => x.k.checked).map(x => x.c);
     if (!secili.length) throw new Error('En az bir cari seçin');
     if (!(await onay(secili.length + ' cariye hatırlatma e-postası gönderilecek. Devam edilsin mi?', 'Gönder'))) return false;
-    let n = 0; const hatalar = [];
+    let n = 0; const hatalar = [], gonderilen = {};
     for (const c of secili) {
       const d = dur.get(c._id);
       const metin = sablon.value.replace(/\{AD\}/g, c.ad).replace(/\{TARIH\}/g, tarihG(bugun())).replace(/\{BAKIYE\}/g, paraK(d.bakiye)).replace(/\{GECIKMIS\}/g, paraK(d.gecikmis));
       durum.textContent = 'Gönderiliyor: ' + c.ad + ' (' + (n + hatalar.length + 1) + ' / ' + secili.length + ')';
-      try { await api('/api/epostaGonder', { firma: FIRMA, kime: c.eposta, konu: (DB.ayar.firmaAdi || '') + ' — vadesi geçmiş bakiye hatırlatması', govde: metin }); n++; }
+      try { await api('/api/epostaGonder', { firma: FIRMA, kime: c.eposta, konu: (DB.ayar.firmaAdi || '') + ' — vadesi geçmiş bakiye hatırlatması', govde: metin }); n++; gonderilen[c._id] = bugun(); kutular.find(x => x.c === c).k.checked = false; }
       catch (e) { hatalar.push(c.ad + ': ' + e.message); if (/ayari yapilmamis/i.test(e.message)) break; }
     }
+    let kayitHata = '';
+    if (n) { try { const kyt = DB.ayar.otoHatirlatmaKayit || {}; await ayarYaz({ otoHatirlatmaKayit: Object.assign({}, kyt, { cariler: Object.assign({}, kyt.cariler || {}, gonderilen) }) }); }
+      catch (e) { try { const kyt = DB.ayar.otoHatirlatmaKayit || {}; await ayarYaz({ otoHatirlatmaKayit: Object.assign({}, kyt, { cariler: Object.assign({}, kyt.cariler || {}, gonderilen) }) }); } catch (e2) { kayitHata = e2.message; } } }
+    if (kayitHata) hatalar.push('E-postalar GİTTİ ama gönderim tarihi kaydedilemedi (' + kayitHata + ') — bu carilere bugün yeniden göndermeyin');
     durum.textContent = n + ' e-posta gönderildi' + (hatalar.length ? ' · ' + hatalar.length + ' gönderilemedi: ' + hatalar[0] : '');
     bildir(durum.textContent, hatalar.length ? 'hata' : 'iyi');
     return hatalar.length ? false : undefined;
@@ -1002,34 +1011,54 @@ EKRANLAR.hizlisatis = {
     odenen.addEventListener('input', yaz);
     odeme.addEventListener('change', () => { hesapDoldur(); });
     hesapDoldur();
+    let mesgul = false, iz = null;
+    const imza = () => JSON.stringify([sepet.map(x => [x.urun._id, x.miktar, x.fiyat]), cariKutuId(cari), odeme.value, hesap.value]);
+    const bekleyen = el('div', { class: 'uyari-kutu hs-bekleyen', hidden: true });
+    const bitir = (b, t, odemeTur) => {
+      if (DB.ayar.hsFis !== fis.checked) ayarYaz({ hsFis: fis.checked }).catch(() => {});
+      if (fis.checked) { const w = window.open('', '_blank', 'width=380,height=640'); if (w) { w.document.write(hsFisHtml(b, odemeTur, H.sayiCoz(odenen.value))); w.document.close(); } }
+      bildir('Satış kaydedildi: ' + b.no + ' · ' + paraK(t) + ' ₺', 'iyi');
+      iz = null; bekleyen.hidden = true; sepet.splice(0); odenen.value = ''; yaz(); giris.focus();
+    };
     const tamamla = async () => {
+      if (mesgul) return;            // F9 iki kez / düğmeye çift tıklama: ikinci satış oluşmasın
+      mesgul = true; giris.disabled = true;
       try {
+        if (iz && iz.belge) {        // belge kayıtlı, tahsilatı eksik: yalnız o tamamlanır (o anki tutar ve hesapla)
+          await kayitYaz('hareketler', iz.hareket);
+          bitir(iz.belge, iz.toplam, iz.odemeTur); return;
+        }
         if (!sepet.length) throw new Error('Sepet boş');
+        if (!iz || iz.imza !== imza()) iz = { b: yeniId(), h: yeniId(), imza: imza() };
         const t = toplam();
         const cariId = cariKutuId(cari);
         if (odeme.value === 'veresiye' && !cariId) throw new Error('Veresiye satışta müşteri (cari) seçin');
         if (odeme.value !== 'veresiye' && !hesap.value) throw new Error(odeme.value === 'kart' ? 'Banka hesabı yok — Kasa & Banka’dan ekleyin' : 'Kasa hesabı yok — Kasa & Banka’dan ekleyin');
         const tarih = bugun();
-        const b = { tur: 'satis', altTur: 'fatura', cariId: cariId || '', tarih, vade: tarih, kategori: (DB.ayar.gelirKategorileri || [])[0] || 'Ürün Satışı', aciklama: 'Hızlı satış',
-          no: H.sonrakiNo(DB.belgeler.filter(x => belgeTip(x) === 'satis'), 'S', tarih.slice(0, 4)), depoId: H.varsayilanDepo(DB), kdvDahil: false,
+        const b = { _id: iz.b, tur: 'satis', altTur: 'fatura', cariId: cariId || '', tarih, vade: tarih, kategori: (DB.ayar.gelirKategorileri || [])[0] || 'Ürün Satışı', aciklama: 'Hızlı satış',
+          no: H.sonrakiNo(DB.belgeler.filter(x => x._id !== iz.b && belgeTip(x) === 'satis'), 'S', tarih.slice(0, 4)), depoId: H.varsayilanDepo(DB), kdvDahil: false,
           satirlar: sepet.map(x => ({ urunId: x.urun._id, aciklama: x.urun.ad, miktar: x.miktar, birim: x.urun.birim || 'Adet', fiyat: x.fiyat, kdv: +x.urun.kdv || 0 })), toplam: t.toplam / 100 };
+        const odemeTur = odeme.value, hareket = odemeTur === 'veresiye' ? null : { _id: iz.h, tur: 'tahsilat', tarih, hesapId: hesap.value, cariId: b.cariId, belgeId: b._id, tutar: t.toplam / 100, aciklama: 'Hızlı satış ' + b.no };
         await kayitYaz('belgeler', b);
-        if (odeme.value !== 'veresiye') await kayitYaz('hareketler', { tur: 'tahsilat', tarih, hesapId: hesap.value, cariId: b.cariId, belgeId: b._id, tutar: t.toplam / 100, aciklama: 'Hızlı satış ' + b.no });
-        if (DB.ayar.hsFis !== fis.checked) ayarYaz({ hsFis: fis.checked }).catch(() => {});
-        if (fis.checked) { const w = window.open('', '_blank', 'width=380,height=640'); if (w) { w.document.write(hsFisHtml(b, odeme.value, H.sayiCoz(odenen.value))); w.document.close(); } }
-        bildir('Satış kaydedildi: ' + b.no + ' · ' + paraK(t.toplam) + ' ₺', 'iyi');
-        sepet.splice(0); odenen.value = ''; yaz(); giris.focus();
-      } catch (e) { bildir(e.message, 'hata'); }
+        if (hareket) {
+          Object.assign(iz, { belge: b, hareket, toplam: t.toplam, odemeTur });
+          await kayitYaz('hareketler', hareket);
+        }
+        bitir(b, t.toplam, odemeTur);
+      } catch (e) {
+        bildir(e.message, 'hata');
+        if (iz && iz.belge) { bekleyen.hidden = false; bekleyen.replaceChildren(el('b', null, 'Satış ' + iz.belge.no + ' kaydedildi, tahsilatı (' + paraK(iz.toplam) + ' ₺) yazılamadı. '), 'Yeni satışa geçmeden önce “Satışı tamamla”ya yeniden basın.'); }
+      } finally { mesgul = false; giris.disabled = false; }
     };
     const tus = e => { if (e.key === 'F9' && location.hash.startsWith('#hizlisatis') && !document.querySelector('.perde')) { e.preventDefault(); tamamla(); } };
     document.addEventListener('keydown', tus);
     const temizle = () => { if (!location.hash.startsWith('#hizlisatis')) { document.removeEventListener('keydown', tus); window.removeEventListener('hashchange', temizle); } };
     window.addEventListener('hashchange', temizle);
-    k.append(ekranBaslik('Hızlı Satış', dugme('← Satışlar', () => git('satislar')), dugme('Sepeti boşalt', () => { sepet.splice(0); yaz(); giris.focus(); })),
+    k.append(ekranBaslik('Hızlı Satış', dugme('← Satışlar', () => git('satislar')), dugme('Sepeti boşalt', () => { if (iz && iz.belge) { bildir('Önce yarım kalan satışın tahsilatını tamamlayın (Satışı tamamla)', 'hata'); return; } sepet.splice(0); yaz(); giris.focus(); })),
       el('div', { class: 'hs-izgara' },
         el('div', { class: 'bolum' }, el('div', { class: 'barkod-satir' }, giris, barkodDugmesi(giris, () => giris.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })))), liste, el('p', { class: 'aciklama' }, '📷 telefon kamerasıyla okutur · Enter ekler · "3*barkod" 3 adet ekler · aynı ürün tekrar okutulunca miktar artar · F9 satışı tamamlar'),
           el('div', { class: 'tablo-kap' }, el('table', { class: 'liste' }, el('thead', null, el('tr', null, ['Ürün', 'Miktar', 'Birim fiyat (KDV dahil)', 'Tutar', ''].map(x => el('th', null, x)))), govde))),
-        el('div', { class: 'bolum form hs-odeme' }, toplamEl, alan('Ödeme', odeme), hesap, alan('Müşteri (isteğe bağlı; veresiyede şart)', cari),
+        el('div', { class: 'bolum form hs-odeme' }, bekleyen, toplamEl, alan('Ödeme', odeme), hesap, alan('Müşteri (isteğe bağlı; veresiyede şart)', cari),
           alan('Alınan para', odenen), paraUstu, el('label', { class: 'onay-kutu' }, fis, ' Fiş yazdır (80 mm)'),
           dugme('✔ Satışı tamamla (F9)', tamamla, 'ana hs-tamam'))));
     yaz(); setTimeout(() => giris.focus(), 0);

@@ -444,6 +444,7 @@ const CEP = window.CEP = {
       const sil = 'sil' in govde, id = String(sil ? govde.sil : (govde.kayit && govde.kayit._id) || '');
       if (!id) return hata(400, 'kayıt kimliği yok');
       const l = (m.veri || []).slice(), i = l.findIndex(k => k && k._id === id), eski = i >= 0 ? l[i] : null;
+      if (govde.esas && !(eski && (eski._d === govde.esas || (!sil && eski._d === govde.kayit._d)))) return cevap({ ok: false, degisti: true, surum: m.surum, kayit: eski });
       if (sil) { if (i >= 0) l.splice(i, 1); } else if (i >= 0) l[i] = govde.kayit; else l.push(govde.kayit);
       const alan = sil || !eski ? [] : [...new Set([...Object.keys(eski), ...Object.keys(govde.kayit)])].filter(k => k !== '_d' && k !== '_s' && JSON.stringify(eski[k]) !== JSON.stringify(govde.kayit[k]));
       const s = await tabloYaz(firma, tablo, l, { z: an(), t: tablo, id, i: sil ? 'sil' : eski ? 'degis' : 'ekle', a: alan.join(',') });

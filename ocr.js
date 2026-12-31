@@ -26,11 +26,15 @@ async function fisOku(tip) {
   if (cari) b.cariId = cari._id;
   const varsKdv = f.oran != null ? f.oran : 20;
   b.satirlar = f.kalemler && f.kalemler.length
-    ? f.kalemler.map(k => ({ aciklama: k.ad, miktar: k.miktar, birim: 'Adet', fiyat: Math.round(k.tutar / (k.miktar || 1)) / 100, kdv: k.oran != null ? k.oran : varsKdv }))
+    ? H.fisSatirlari(f, varsKdv)
     : [{ aciklama: f.firma || (tip === 'alis' ? 'Alış' : 'Fiş'), miktar: 1, birim: 'Adet', fiyat: f.toplam / 100, kdv: varsKdv }];
   b.kdvDahil = true;   // fişteki tutar KDV dahil toplamdır
-  try { await ekYukle('belgeler', b._id, dosya); } catch (e) { /* fotoğraf eklenemese de form açılır */ }
+  if (b.satirlar.length > 1 && f.toplam && H.belgeTutarK({ satirlar: b.satirlar.map(s => Object.assign({ dahil: true }, s)) }).toplam !== f.toplam)
+    b.satirlar = [{ aciklama: f.firma || (tip === 'alis' ? 'Alış' : 'Fiş'), miktar: 1, birim: 'Adet', fiyat: f.toplam / 100, kdv: varsKdv }];
+  let ekHata = '';
+  try { await ekYukle('belgeler', b._id, dosya); } catch (e) { ekHata = e.message || 'bağlantı hatası'; }   // fotoğraf eklenemese de form açılır, ama SÖYLENİR
   const okunan = [f.toplam ? 'toplam ' + paraK(f.toplam) + ' ₺' : '', f.kdv ? 'KDV ' + paraK(f.kdv) + ' ₺' : '', f.tarih ? tarihG(f.tarih) : '', f.kalemler && f.kalemler.length ? f.kalemler.length + ' kalem' : '', cari ? 'cari: ' + cari.ad : f.vkn ? 'VKN ' + f.vkn + ' (kayıtlı cari yok)' : ''].filter(Boolean);
   bildir('Okundu: ' + (okunan.join(' · ') || 'kısmen') + ' — alanları kontrol edin', 'iyi');
+  if (ekHata) bildir('Fotoğraf belgeye EKLENEMEDİ (' + ekHata + ') — formdaki Ekler bölümünden yeniden ekleyin', 'hata');
   await belgeForm(b);
 }

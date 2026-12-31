@@ -226,7 +226,9 @@ EKRANLAR.durum = {
           dugmeler: [dugme('Listeye bak', () => git('tekrarlar')), yazabilir ? dugme('Oluştur', () => tekrarOlusturSor(gelen), 'ana') : null] }); }
       if (eBekleyen) isler.push({ ik: 'esenk', metin: el('span', null, el('b', null, eBekleyen + ' belge'), ' e-Fatura / e-Arşiv olarak gönderilmeyi bekliyor'), dugmeler: [dugme('e-Dönüşüm', () => git('edonusum/bekleyen'))] });
       if (kritik.length) isler.push({ ik: 'kutu', metin: el('span', null, el('b', null, kritik.length + ' ürün'), ' kritik stok seviyesinde: ' + kritik.slice(0, 3).map(u => u.ad).join(', ') + (kritik.length > 3 ? '…' : '')), dugmeler: [dugme('Sipariş önerisi', () => git('stok/siparis'))] });
-      { const u = H.nakitUyari(DB, g, 3);
+      { const gn = H.nakitGunluk(DB, g, 30), u = gn.acik ? null : H.nakitUyari(DB, g, 3);
+        if (gn.acik) isler.push({ ik: 'cuzdan', onem: 'dikkat', metin: el('span', null, el('b', null, gn.acik.tarih === g ? 'Bugün' : tarihG(gn.acik.tarih) + ' günü'), ' kasa + banka tahmini ', el('b', null, paraK(gn.acik.bakiye) + ' ₺'), nakitNeden(gn.acik) ? ' — ' + nakitNeden(gn.acik) : ''),
+          dugmeler: [dugme('Gün gün gör', () => git('raporlar/nakit'))] });
         if (u) isler.push({ ik: 'cuzdan', onem: 'dikkat', metin: el('span', null, el('b', null, ayAdi(u.ay) + ' sonunda'), ' kasa + banka tahmini ', el('b', null, paraK(u.bakiye) + ' ₺'), ' — eksiye düşebilir (vadeli tahsilat / ödemeler dahil)'),
           dugmeler: [dugme('Nakit akışı', () => git('raporlar/nakit'))] }); }
       for (const f of DURUM_ISLER) { try { isler.push(...(f(o, g) || [])); } catch (e) { /* ek uyarı çizilemedi */ } }
@@ -480,7 +482,10 @@ function belgeListesi(k, tip) {
   const islemKolon = { ad: '', sinif: 'sec-hucre', ciz: r => el('button', { type: 'button', class: 'satir-menu-dugme', title: 'Hızlı işlemler', 'aria-label': 'Hızlı işlemler', onclick: e => { e.stopPropagation(); satirMenu(r); } }, '⋯') };
   const t = tablo({ kolonlar: kolonlar.concat(T.taslak ? [] : [islemKolon]), satirlar: satirlar(), satirTik: r => YP.tik(r),
     satirSinif: r => (r.durum.gecikti ? 'gecikti' : '') + (r.b._id === YP.id ? ' panelde' : ''),
-    bos: 'Bu filtrelere uyan belge yok.', gorunenDegisti,
+    bos: () => !belgeler.length ? { baslik: 'Henüz ' + T.ad.toLocaleLowerCase('tr') + ' kaydı yok', alt: izleyiciMi() ? '' : 'İlk kaydı “+ Yeni ' + T.ad + '” düğmesiyle ekleyin.' }
+      : { baslik: 'Bu süzgeçlere uyan belge yok', alt: belgeler.length + ' belge süzgeç dışında kaldı' + (yilSec.value ? ' (dönem: ' + yilSec.options[yilSec.selectedIndex].text + ')' : '') + '.',
+        eylem: { ad: 'Süzgeçleri temizle', tik: () => { ara.value = ''; for (const x of [durumSec, yilSec, turSec, kategoriSec, etiketSec]) if (x) x.value = ''; donemKaydet(); hizliDurum?.guncelle(); t.firstChild._yenile(satirlar()); } } },
+    gorunenDegisti,
     secim: izleyiciMi() || T.taslak ? null : { anahtar: r => r.b._id, islemler: [
       ...(tip === 'satis' || tip === 'alis' || tip === 'gider' || tip === 'gelir' ? [{ ad: tur === 'satis' ? 'Tahsil edildi' : 'Ödendi', ana: true, tik: s => topluOdeme(s, tur) }] : []),
       { ad: '🖨 Seçilenleri yazdır / PDF', tik: s => topluYazdir(s.map(r => r.b)) },
@@ -552,7 +557,7 @@ async function topluOdeme(satirlar, tur) {
   if (!(await pencere(tur === 'satis' ? 'Toplu tahsilat' : 'Toplu ödeme', gov, [{ ad: 'Vazgeç' }, { ad: 'Onayla', tur: 'ana', tik: () => true }]))) return;
   let n = 0;
   for (const r of acik) {
-    await kayitYaz('hareketler', { tur: tur === 'satis' ? 'tahsilat' : 'odeme', tarih: tarih.value || bugun(), hesapId: hesap.value, cariId: r.b.cariId || '', belgeId: r.b._id, tutar: r.kalan / 100, aciklama: 'Toplu ' + (tur === 'satis' ? 'tahsilat' : 'ödeme') + ' · ' + (r.b.no || '') });
+    await kayitYaz('hareketler', { _id: r.topluId = r.topluId || yeniId(), tur: tur === 'satis' ? 'tahsilat' : 'odeme', tarih: tarih.value || bugun(), hesapId: hesap.value, cariId: r.b.cariId || '', belgeId: r.b._id, tutar: r.kalan / 100, aciklama: 'Toplu ' + (tur === 'satis' ? 'tahsilat' : 'ödeme') + ' · ' + (r.b.no || '') });
     n++;
   }
   bildir(n + ' belge kapatıldı', 'iyi'); ciz();
@@ -642,7 +647,7 @@ async function belgeForm(kaynak) {
   const tevkAlan = alan('KDV tevkifatı', el('span', { class: 'satir2' }, tevkSec, tevkOran));
   const pbSec = secim(['TRY', 'USD', 'EUR', 'GBP'].map(x => ({ d: x, a: x === 'TRY' ? 'TL' : x })), b.paraBirimi || 'TRY');
   const kurK = el('input', { type: 'text', inputmode: 'decimal', class: 'sayi kisa', placeholder: 'Kur', value: b.kur ? String(b.kur).replace('.', ',') : '' });
-  let kurIstek = 0;
+  let kurIstek = 0, kurOto = '';   // kurOto: programın getirdiği kur (kullanıcı elle değiştirmediyse tarih değişince yenilenir)
   const kurGetir = async () => {
     const pb = pbSec.value, gun = tarih.value;
     if (pb === 'TRY') return;
@@ -650,13 +655,14 @@ async function belgeForm(kaynak) {
     try {
       const r = await api('/api/kur?pb=' + pb + '&tarih=' + gun);
       if (!guncel()) return;
-      kurK.value = String(r.kur).replace('.', ',');
+      kurK.value = kurOto = String(r.kur).replace('.', ',');
       bildir('TCMB ' + pb + ' satış kuru ' + r.tarih + ': ' + kurK.value, 'iyi'); hesapla();
     } catch (e) { if (guncel()) bildir(e.message + ' — kuru elle yazın', 'hata'); }
   };
   const kurDugme = el('button', { type: 'button', class: 'dugme', title: 'Fatura tarihinin TCMB döviz satış kuru', onclick: kurGetir }, 'TCMB');
   const pbGoster = () => { kurK.hidden = kurDugme.hidden = pbSec.value === 'TRY'; };
-  pbSec.addEventListener('change', () => { kurIstek++; pbGoster(); if (pbSec.value !== 'TRY' && !kurK.value.trim()) kurGetir(); hesapla(); });
+  pbSec.addEventListener('change', () => { kurIstek++; pbGoster(); kurK.value = kurOto = ''; if (pbSec.value !== 'TRY') kurGetir(); hesapla(); });
+  tarih.addEventListener('change', () => { if (pbSec.value !== 'TRY' && kurOto && kurK.value === kurOto) { kurK.value = kurOto = ''; kurGetir(); } });
   kurK.addEventListener('input', () => { kurIstek++; hesapla(); });
   pbGoster();
   const pbAlan = alan('Para birimi / kur', el('span', { class: 'pb-satir' }, pbSec, kurK, kurDugme));
@@ -718,6 +724,7 @@ async function belgeForm(kaynak) {
       const net = lf.fiyat / (kurN > 0 ? kurN : 1);
       return net ? para(dahil.checked ? net * (100 + (+kd.value || 0)) / 100 : net) : '';
     };
+    tr.kartFiyatYaz = () => { const u = bul('urunler', tr.dataset.urun || ''), f = u && kartFiyat(u); if (f) { tr.querySelector('[data-a=fi]').value = f; tr.dataset.oto = f; } };
     tr.cariDegisti = () => {
       const u = bul('urunler', tr.dataset.urun || ''), fiK = tr.querySelector('[data-a=fi]');
       if (!u || !satisYonu || !tr.dataset.oto || tr.dataset.oto !== fiK.value) return;
@@ -845,6 +852,17 @@ async function belgeForm(kaynak) {
       el('thead', null, el('tr', null, ['Ürün / hizmet / açıklama', 'Miktar', 'Birim', 'Birim fiyat', 'İsk. %', 'KDV', 'Tutar', ''].map(x => el('th', null, x)))), govde), urunListe),
     el('div', { class: 'satir-alt' },
       el('div', null, dugme('+ Satır', yeniSatir),
+        !gonderilmis && !sevkli ? el('button', { type: 'button', class: 'dugme', title: 'Excel ya da başka programdan kopyalanan kalemleri (kod / barkod / ad, miktar, fiyat) toplu ekle', onclick: () => kalemYapistir(l => {
+          for (const tr of [...govde.children]) if (!tr.querySelector('[data-a=ac]').value.trim() && !H.sayiCoz(tr.querySelector('[data-a=fi]').value)) tr.remove();
+          for (let x of l) {
+            const u = x.urun, kdvO = x.kdv != null && KDV_ORANLARI.includes(x.kdv) ? x.kdv : u ? +u.kdv || 0 : varsayilanKdv();
+            if (x.fiyat != null && x.fiyatDahil !== undefined && x.fiyatDahil !== dahil.checked) x = Object.assign({}, x, { fiyat: H.yuv(x.fiyatDahil ? x.fiyat * 100 / (100 + kdvO) : x.fiyat * (100 + kdvO) / 100) });
+            satirEkle({ urunId: u ? u._id : '', aciklama: u ? u.ad : x.ara, miktar: x.miktar, birim: x.birim || (u && u.birim) || 'Adet', isk: x.isk || 0, fiyat: x.fiyat != null ? x.fiyat : 0,
+              kdv: kdvO });
+            if (u && x.fiyat == null) govde.lastChild.kartFiyatYaz();
+          }
+          hesapla(); sonFiyatlar(); form.dispatchEvent(new Event('input', { bubbles: true }));
+        }) }, '📋 Excel’den yapıştır') : null,
         stoklu && !gonderilmis ? el('button', { type: 'button', class: 'dugme', title: 'Kamerayla barkod okutup ürün satırı ekle (aynı ürün miktarı artırır)', onclick: async () => {
           const kod = await barkodOku(); if (!kod) return;
           const u = DB.urunler.find(x => !x.arsiv && String(x.barkod || '') === kod);
@@ -870,6 +888,7 @@ async function belgeForm(kaynak) {
   }
 
   let kayitli = null;
+  const odemeId = yeniId();   // belge yazılıp ödemesi yarıda kalırsa "Kaydet" yeniden basıldığında ikinci ödeme OLUŞMAZ
   const kaydet = async () => {
     const satirlar = satirlariOku();
     if (mm) for (const s of satirlar) s.kdv = 0;   // müstahsil makbuzunda KDV yok
@@ -929,7 +948,7 @@ async function belgeForm(kaynak) {
     kayitli = (await kayitYaz(TB, b)) || b;
     if (b.kaynakTeklif && (yeni || !b._bagli)) { await teklifBagla(b.kaynakTeklif, b); }
     if (odendi && odendi.value) {
-      await kayitYaz('hareketler', { tur: satis ? 'tahsilat' : 'odeme', tarih: b.tarih, hesapId: odemeHesap.value, cariId: b.cariId, belgeId: b._id,
+      await kayitYaz('hareketler', { _id: odemeId, tur: satis ? 'tahsilat' : 'odeme', tarih: b.tarih, hesapId: odemeHesap.value, cariId: b.cariId, belgeId: b._id,
         tutar: t.toplam / 100, aciklama: T.ad + ' ' + b.no });
     }
     if (kategori.value.trim()) {

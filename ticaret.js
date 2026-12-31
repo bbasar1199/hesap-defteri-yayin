@@ -188,3 +188,33 @@ async function mutabakatForm(c) {
   ekle('urunler', () => izleyiciMi() ? null : dugme('Fiyat listeleri', fiyatListeForm));
   ekle('cari', id => { const c = bul('cariler', id); return c && c.tur !== 'personel' ? dugme('Mutabakat mektubu', () => mutabakatForm(c)) : null; });
 })();
+
+async function kalemYapistir(ekle) {
+  const metin = el('textarea', { rows: 7, 'data-enter-yok': '1', placeholder: 'Excel’de satırları seçip kopyalayın, buraya yapıştırın.\nSıra: ürün kodu ya da barkodu ya da adı · miktar · birim fiyat (isteğe bağlı)\nBaşlık satırı varsa sütunlar kendiliğinden tanınır.' });
+  const kap = el('div'); let l = [];
+  const coz = () => {
+    l = H.kalemCoz(metin.value, DB.urunler);
+    if (!l.length) { kap.replaceChildren(metin.value.trim() ? el('p', { class: 'uyari-kutu' }, 'Kalem okunamadı.') : ''); return; }
+    const yok = l.filter(x => !x.hata && !x.urun).length, hatali = l.filter(x => x.hata).length;
+    kap.replaceChildren(el('p', { class: 'aciklama' }, l.length + ' satır · ' + l.filter(x => x.urun && !x.hata).length + ' ürün bulundu', yok ? el('b', { class: 'eksi' }, ' · ' + yok + ' ürün listede yok (serbest satır olarak eklenir, stoğa işlemez)') : '', hatali ? el('b', { class: 'eksi' }, ' · ' + hatali + ' satır okunamadı (eklenmez)') : ''),
+      el('div', { class: 'tablo-kap aktar-onizle' }, el('table', { class: 'liste' }, el('thead', null, el('tr', null, ['Yazılan', 'Ürün', 'Miktar', 'Fiyat'].map((x, i) => el('th', { class: i > 1 ? 'sag' : '' }, x)))),
+        el('tbody', null, l.map(x => el('tr', null, el('td', null, x.ara), el('td', { class: x.urun && !x.hata ? '' : 'eksi' }, x.hata ? '✗ ' + x.hata : x.urun ? x.urun.ad : 'listede yok', x.kdv != null && !KDV_ORANLARI.includes(x.kdv) ? el('small', { class: 'eksi' }, ' · KDV %' + x.kdv + ' geçersiz, ürünün oranı kullanılacak') : x.kdv != null ? el('small', null, ' · KDV %' + x.kdv) : null), el('td', { class: 'sag' }, mikYaz(x.miktar) + ' ' + (x.birim || (x.urun && x.urun.birim) || '')), el('td', { class: 'sag' }, x.fiyat != null ? para(x.fiyat) + (x.fiyatDahil === true ? ' (KDV dahil)' : x.fiyatDahil === false ? ' (KDV hariç)' : '') : x.urun ? 'karttan' : '—')))))));
+  };
+  metin.addEventListener('input', coz);
+  const r = await pencere('Excel’den kalem yapıştır', el('div', { class: 'form' }, metin, el('p', { class: 'aciklama' }, 'Fiyatlar formdaki “KDV dahil” kutusuna göre okunur; fiyat yoksa ürün kartındaki (ya da carinin fiyat listesindeki) fiyat gelir.'), kap),
+    [{ ad: 'Vazgeç' }, { ad: 'Forma ekle', tur: 'ana', tik: () => { const s = l.filter(x => !x.hata); if (!s.length) throw new Error('Eklenecek kalem yok'); return s; } }], { genis: true });
+  if (Array.isArray(r)) { ekle(r); bildir(r.length + ' kalem eklendi — kontrol edin', 'iyi'); }
+}
+
+const nakitNeden = g => g.kalemler.filter(x => !x.giris).sort((a, b) => b.tutar - a.tutar).slice(0, 2).map(x => (x.cari || x.ad) + ' ' + paraK(x.tutar) + ' ₺').join(', ');
+function nakitGunlukBolum(r, bugunT) {
+  const dolu = r.gunler.filter(g => g.giris || g.cikis), a = r.acik;
+  const ust = r.acik ? el('p', { class: 'uyari-kutu' }, '⚠ ', el('b', null, a.tarih === bugunT ? 'Bugün' : tarihG(a.tarih) + ' günü'), ' kasa + banka ', el('b', null, paraK(a.bakiye) + ' ₺'), ' olarak görünüyor.' + (nakitNeden(a) ? ' O gün çıkan: ' + nakitNeden(a) + '.' : ''))
+    : el('p', { class: 'aciklama' }, '✓ Önümüzdeki 30 günde kasa + banka hiçbir gün eksiye düşmüyor (bugün ' + paraK(r.bas) + ' ₺).');
+  const gec = r.gecikmisAlacak || r.gecikmisBorc ? el('p', { class: 'aciklama' }, 'Vadesi geçmiş faturalar ne gün ödeneceği belli olmadığı için katılmadı (zamanı gelmiş tekrarlayan işlemler bugüne yazılır): alacak ' + paraK(r.gecikmisAlacak) + ' ₺, borç ' + paraK(r.gecikmisBorc) + ' ₺.') : null;
+  return el('section', { class: 'bolum nakit-gunluk' }, el('div', { class: 'bolum-ust' }, el('h2', null, 'Önümüzdeki 30 gün, gün gün')), ust, gec,
+    dolu.length ? tablo({ kolonlar: [{ ad: 'Gün', al: g => g.tarih, tur: 'tarih' }, { ad: 'Hareket', al: g => g.kalemler.map(x => (x.giris ? '+ ' : '− ') + [x.cari, x.ad].filter(Boolean).join(' ') + ' ' + paraK(x.tutar)).join(' · '), sinif: 'uzun',
+        ciz: g => el('span', { class: 'nakit-kalemler' }, g.kalemler.map(x => { const b = x.belgeId && bul('belgeler', x.belgeId), yazi = (x.giris ? '+ ' : '− ') + [x.cari, x.ad].filter(Boolean).join(' ') + ' ' + paraK(x.tutar);
+          return b ? el('button', { type: 'button', class: 'nakit-kalem ' + (x.giris ? 'arti' : 'eksi'), title: 'Belgeyi aç', onclick: () => belgeForm(b) }, yazi) : el('span', { class: 'nakit-kalem' + (x.tekrar ? ' tekrar' : '') }, yazi); })) },
+      { ad: 'Giriş', al: g => g.giris || '', tur: 'paraK', toplam: true }, { ad: 'Çıkış', al: g => g.cikis || '', tur: 'paraK', toplam: true }, { ad: 'Gün sonu', al: g => g.bakiye, tur: 'paraK' }], satirlar: dolu, satirSinif: g => g.bakiye < 0 ? 'nakit-eksi' : '' }) : null);
+}

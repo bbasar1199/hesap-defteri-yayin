@@ -52,6 +52,7 @@ async function onYuklenen(ad, yedek) {
 function veriYerlestir(v, kod) {
   for (const t of TABLOLAR) DB[t] = t === 'ayar' ? (v[t] && !Array.isArray(v[t]) ? v[t] : {}) : (Array.isArray(v[t]) ? v[t] : []);
   for (const t of TABLOLAR) SURUM[t] = (v._surumler && v._surumler[t]) || 0;
+  if (FIRMA !== kod) GERI_AL.yigin.length = 0;   // başka firmanın işlemi bu firmada geri alınmaz
   FIRMA = kod;
 }
 async function firmaYukle(kod, uygulanabilir) {
@@ -64,11 +65,11 @@ async function firmaYukle(kod, uygulanabilir) {
 }
 
 const GERI_AL = { yigin: [], sirada: false };
-function geriAlKaydet(tablo, onceki, id, sil) {
+function geriAlKaydet(tablo, onceki, id, sil, sonraD) {
   if (GERI_AL.sirada || tablo === 'ekler') return;
   const simdi = Date.now(), son = GERI_AL.yigin[GERI_AL.yigin.length - 1];
   const grup = son && simdi - son.zaman < 1500 ? son.grup : simdi;
-  GERI_AL.yigin.push({ tablo, onceki, id, sil, zaman: simdi, grup });
+  GERI_AL.yigin.push({ tablo, onceki, id, sil, zaman: simdi, grup, sonraD: sonraD || '' });   // sonraD: bizim yazdığımız hâlin damgası
   if (GERI_AL.yigin.length > 60) GERI_AL.yigin.shift();
   geriAlCipi();
 }
@@ -89,28 +90,62 @@ async function sonIslemiGeriAl() {
   try {
     while (GERI_AL.yigin.length && GERI_AL.yigin[GERI_AL.yigin.length - 1].grup === grup) {
       const x = GERI_AL.yigin[GERI_AL.yigin.length - 1];
-      if (x.onceki) await kayitYaz(x.tablo, JSON.parse(JSON.stringify(x.onceki))); else await kayitYaz(x.tablo, { _id: x.id }, true);
+      const simdiki = DB[x.tablo].find(k => k._id === x.id), esasD = x.sonraD || (simdiki && simdiki._d) || '';
+      if (x.onceki) {
+        const k = JSON.parse(JSON.stringify(x.onceki)), oncekiD = x.onceki._d || ''; if (simdiki && esasD) k._d = esasD; else delete k._d;
+        await kayitYaz(x.tablo, k, false, { geriAl: true });
+        if (oncekiD) for (const y of GERI_AL.yigin) if (y !== x && y.tablo === x.tablo && y.id === x.id && y.sonraD === oncekiD) y.sonraD = k._d;
+      }
+      else if (simdiki) await kayitYaz(x.tablo, { _id: x.id, _d: esasD }, true, { geriAl: true });
       GERI_AL.yigin.pop(); n++;
     }
     bildir(n + ' işlem geri alındı', 'iyi'); if (typeof ciz === 'function') ciz();
   } catch (e) { bildir('Geri alınamadı: ' + e.message, 'hata'); }
   finally { GERI_AL.sirada = false; }
 }
-async function kayitYaz(tablo, kayit, sil) {
+const KENDI_YAZIM = new Set();
+const kendiYazimEkle = (d, tablo, id) => { KENDI_YAZIM.add(FIRMA + '|' + (tablo || '*') + '|' + (id || '*') + '|' + d); if (KENDI_YAZIM.size > 3000) KENDI_YAZIM.delete(KENDI_YAZIM.values().next().value); };
+const kendiYazimMi = (d, tablo, id) => KENDI_YAZIM.has(FIRMA + '|' + tablo + '|' + id + '|' + d) || KENDI_YAZIM.has(FIRMA + '|*|*|' + d);
+function kayitBirlestir(tablo, onceki, oteki, benim) {
+  const ayni = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+  const alanlar = [...new Set([...Object.keys(onceki || {}), ...Object.keys(oteki || {})])].filter(a => !/^_/.test(a));
+  const degisen = alanlar.filter(a => !ayni((onceki || {})[a], (oteki || {})[a]));
+  if (!onceki || !oteki || !['cariler', 'urunler', 'hesaplar'].includes(tablo) || degisen.some(a => !ayni(onceki[a], benim[a]) && !ayni(oteki[a], benim[a]))) return { alan: degisen, birlesik: null };
+  const b = Object.assign({}, benim); for (const a of degisen) if (oteki[a] === undefined) delete b[a]; else b[a] = oteki[a];
+  return { alan: degisen, birlesik: b };
+}
+const alanAdi = a => (typeof GECMIS_ALAN !== 'undefined' && GECMIS_ALAN[a]) || a;
+async function kayitYaz(tablo, kayit, sil, secenek) {
   if (OTURUM.lisansIptal) throw new Error(OTURUM.lisansIptal + ' Kayıt eklenemez, değiştirilemez, silinemez.');
   if (izleyiciMi()) throw new Error('Salt okunur kullanıcısınız — kayıt yapamazsınız (yetkiyi yönetici verir)');
   if (DB.ayar.kilitTarih && H.kilitIhlali(DB.ayar.kilitTarih, tablo, kayit._id ? DB[tablo].find(k => k._id === kayit._id) : null, sil ? null : kayit))
     throw new Error(tarihG(DB.ayar.kilitTarih) + ' tarihine kadarki dönem kilitli — bu tarihte kayıt girilemez / değiştirilemez (kilidi yönetici Ayarlar → Belge & Fatura’dan açar)');
-  const geriOnceki = kayit._id ? DB[tablo].find(k => k._id === kayit._id) : null, geriKopya = geriOnceki ? JSON.parse(JSON.stringify(geriOnceki)) : null;
+  const geriOnceki = kayit._id ? DB[tablo].find(k => k._id === kayit._id) : null; let geriKopya = geriOnceki ? JSON.parse(JSON.stringify(geriOnceki)) : null;
   if (!kayit._id) kayit._id = yeniId();
-  if (!sil) kayit._d = new Date().toISOString();
+  let esas = (secenek && secenek.zorla) || tablo === 'ekler' ? '' : kayit._d || '';
+  if (!sil) { kayit._d = new Date().toISOString(); if (kayit._d === esas) kayit._d = new Date(Date.now() + 1).toISOString(); kendiYazimEkle(kayit._d, tablo, kayit._id); }
+  const damgaGeri = () => { if (!sil) { if (esas) kayit._d = esas; else delete kayit._d; } };   // yazılamadı: form aynı esasla yeniden dener
   if (CEVRIMDISI) return cdKayitYaz(tablo, kayit, sil, geriKopya);   // telefonda çevrimdışı: kayıt şifreli sıraya yazılır (cevrimdisi.js)
   {
     let c = {};
-    try { c = await api(`/api/kayitYaz?firma=${FIRMA}&tablo=${tablo}&surum=${SURUM[tablo] || 0}`, sil ? { sil: kayit._id } : { kayit }); }
+    for (;;) {
+    try { c = await api(`/api/kayitYaz?firma=${FIRMA}&tablo=${tablo}&surum=${SURUM[tablo] || 0}`, sil ? { sil: kayit._id, esas } : { kayit, esas }); }
     catch (e) {
       if (e.kopuk && await cdDevamEt()) return cdKayitYaz(tablo, kayit, sil, geriKopya);   // bağlantı koptu: çevrimdışı devam (cevrimdisi.js)
-      if (!/kayit bazli yazilmaz/.test(e.message)) throw e; c = { hata: e.message };
+      if (!/kayit bazli yazilmaz/.test(e.message)) { damgaGeri(); throw e; } c = { hata: e.message };
+    }
+      if (!c.degisti) break;
+      const oteki = c.kayit || null;
+      if (!(secenek && secenek.geriAl) && (oteki ? kendiYazimMi(oteki._d, tablo, kayit._id) : kendiYazimMi('sil', tablo, kayit._id))) { esas = ''; continue; }
+      { const l = DB[tablo].slice(), i = l.findIndex(k => k._id === kayit._id); if (i >= 0) { if (oteki) l[i] = oteki; else l.splice(i, 1); } else if (oteki) l.push(oteki); DB[tablo] = l; }
+      const r = kayitBirlestir(tablo, geriKopya && geriKopya._d === esas ? geriKopya : null, oteki, kayit);
+      if (!sil && r.birlesik) { const d = kayit._d; for (const a of Object.keys(kayit)) delete kayit[a]; Object.assign(kayit, r.birlesik, { _d: d }); esas = oteki._d || ''; bildir('Başka pencerede yapılan değişiklik korundu: ' + r.alan.map(alanAdi).join(', '), 'iyi'); geriKopya = JSON.parse(JSON.stringify(oteki)); continue; }   // geri alınırsa ONUN hâline dönülür
+      const soru = !oteki ? 'Bu kayıt siz açıkken başka bir pencerede SİLİNMİŞ.' + (sil ? '' : ' Yeniden oluşturulsun mu?')
+        : 'Bu kayıt siz açıkken başka bir pencerede değiştirilmiş' + (geriKopya && geriKopya._d === esas && r.alan.length ? ' (' + r.alan.slice(0, 6).map(alanAdi).join(', ') + ')' : '') + '. ' + (sil ? 'Yine de silinsin mi?' : 'Sizinki kaydedilirse oradaki değişiklik kaybolur.');
+      if (sil && !oteki) { c = { ok: true, surum: c.surum }; break; }
+      if (!(await onay(soru, sil ? 'Sil' : !oteki ? 'Yeniden oluştur' : 'Benimkini kaydet', true))) { damgaGeri(); throw new Error('Kaydedilmedi. Güncel hâlini görmek için formu kapatıp yeniden açın.'); }
+      esas = oteki ? oteki._d || '' : '';
+      geriKopya = oteki ? JSON.parse(JSON.stringify(oteki)) : null;
     }
     if (c.ok) {
       if (Array.isArray(c.veri)) DB[tablo] = c.veri;
@@ -119,9 +154,10 @@ async function kayitYaz(tablo, kayit, sil) {
         if (sil) { if (i >= 0) liste.splice(i, 1); } else if (i >= 0) liste[i] = kayit; else liste.push(kayit);
         DB[tablo] = liste;
       }
-      SURUM[tablo] = c.surum; geriAlKaydet(tablo, geriKopya, kayit._id, sil); cdYenileSonra(); return kayit;
+      if (sil) kendiYazimEkle('sil', tablo, kayit._id);
+      SURUM[tablo] = c.surum; geriAlKaydet(tablo, geriKopya, kayit._id, sil, sil ? '' : kayit._d); cdYenileSonra(); return kayit;
     }
-    if (!/kayit bazli yazilmaz/.test(c.hata || '')) throw new Error(c.hata || 'Kayıt yazılamadı');
+    if (!/kayit bazli yazilmaz/.test(c.hata || '')) { damgaGeri(); throw new Error(c.hata || 'Kayıt yazılamadı'); }
   }
   for (let deneme = 0; deneme < 4; deneme++) {
     const liste = DB[tablo].slice();
@@ -144,6 +180,7 @@ async function ayarYaz(degisiklik) {
     if (c.catisma) { DB.ayar = c.veri && !Array.isArray(c.veri) ? c.veri : {}; SURUM.ayar = c.surum; continue; }
     throw new Error(c.hata || 'Ayar yazılamadı');
   }
+  throw new Error('Ayar yazılamadı: başka bir pencere aynı anda değiştiriyor — yeniden deneyin');
 }
 async function firmalarYaz(liste) {
   const c = await api(`/api/kaydet?firma=_genel&tablo=firmalar&surum=${GENEL_SURUM}`, liste);
@@ -401,10 +438,10 @@ function secim(liste, secili, bosAd) {
   for (const o of liste) s.append(el('option', { value: o.d, selected: o.d === secili }, o.a));
   return s;
 }
-function cariKutu(seciliId, tur) {
-  const id = 'cl' + yeniId();
-  const liste = el('datalist', { id });
-  const cariler = DB.cariler.filter(c => !c.arsiv && (!tur || c.tur === tur || c.tur === 'ikisi'));
+function cariKutu(seciliId, tur, ortakListe) {   // ortakListe: çok satırlı ekranda bütün kutuların paylaştığı <datalist>
+  const id = ortakListe ? ortakListe.id : 'cl' + yeniId();
+  const liste = ortakListe || el('datalist', { id });
+  const cariler = ortakListe ? [] : DB.cariler.filter(c => !c.arsiv && (!tur || c.tur === tur || c.tur === 'ikisi'));
   for (const c of cariler) liste.append(el('option', { value: c.ad }));
   const s = bul('cariler', seciliId);
   const k = el('input', { type: 'text', list: id, value: s ? s.ad : '', placeholder: 'Cari adı yazın…', autocomplete: 'off' });
@@ -419,7 +456,7 @@ function cariKutu(seciliId, tur) {
   });
   const yeniDugme = izleyiciMi() ? null : el('button', { type: 'button', class: 'dugme yeni-cari', title: 'Yeni cari aç (F4)', 'data-enter-yok': '1', onclick: yeniCari }, '+ Yeni cari');
   if (yeniDugme) yeniDugme.dataset.enterYok = '1';
-  return el('span', { class: 'cari-kutu' }, k, yeniDugme, liste);
+  return el('span', { class: 'cari-kutu' }, k, yeniDugme, ortakListe ? null : liste);
 }
 function kaydetVeYeni(dugmeler, yeniAc) {
   const i = dugmeler.findIndex(d => d.tur === 'ana' && d.ad === 'Kaydet');
@@ -436,6 +473,7 @@ const cariKutuId = kap => { const k = kap.querySelector('input'); return k.datas
 const cariKutuMetin = kap => kap.querySelector('input').value.trim();
 
 function tablo(o) {
+  let bosV = null;
   const t = el('table', { class: 'liste' + (o.satirTik ? ' tiklanir' : '') });
   const sayfa = TB.sayfa();
   if (TB.uygunMu(sayfa)) TB.hazirla(sayfa);
@@ -513,7 +551,8 @@ function tablo(o) {
         });
       }
       return tr;
-    }) : [el('tr', { class: 'bos' }, el('td', { colspan: kl.length }, el('span', { class: 'bos-ikon', 'aria-hidden': 'true' }, ikon('kutu', 26)), el('b', null, kos.length ? 'Süzgece uyan kayıt yok' : o.bos || 'Kayıt yok'), kos.length ? el('small', null, 'Aramayı ya da süzgeci değiştirin.') : null))]));
+    }) : [el('tr', { class: 'bos' }, (bosV = typeof o.bos === 'function' ? o.bos() : null, el('td', { colspan: kl.length }, el('span', { class: 'bos-ikon', 'aria-hidden': 'true' }, ikon('kutu', 26)), el('b', null, kos.length ? 'Süzgece uyan kayıt yok' : bosV ? bosV.baslik : o.bos || 'Kayıt yok'), kos.length ? el('small', null, 'Aramayı ya da süzgeci değiştirin.') : bosV && bosV.alt ? el('small', null, bosV.alt) : null,
+      !kos.length && bosV && bosV.eylem ? el('button', { type: 'button', class: 'dugme kucuk bos-eylem', onclick: bosV.eylem.tik }, bosV.eylem.ad) : null)))]));
     const toplamVar = kl.some(k => k.toplam);
     alt.replaceChildren(toplamVar && satirlar.length ? el('tr', null, kl.map((k, i) => {
       if (!k.toplam) return el('td', { 'data-ad': k.ad }, i === 0 ? 'Toplam' : '');

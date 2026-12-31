@@ -1533,7 +1533,7 @@ html[data-renk="grafit"][data-tema="koyu"] { --ana: #a9b8d0; --ana2: #7f90aa; --
   #icerik .calisma-kartlar .kart.simgeli > .kart-ikon { grid-column: 1; grid-row: 1 / span 3; align-self: center; width: 34px; height: 34px; }
   #icerik .calisma-kartlar .kart b { font-size: 20px; }
   #icerik .liste-suzgec { padding: 10px 12px; row-gap: 8px; margin-bottom: 10px; }
-  #icerik .liste-suzgec > .alan:not(:has(input[type=date])) > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #icerik .liste-suzgec > .alan:not(:has(input[type=date], input[type=number])) > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #icerik .liste-suzgec :is(input, select) { min-height: 36px; padding-block: 5px; }
   #icerik .hizli-suzgec button { min-height: 32px; padding-block: 4px; }
   body:not(:has(.lisans-serit:not([hidden]))) #icerik .tablo-kap.sigar { overflow: visible; }
@@ -1581,7 +1581,7 @@ html[data-renk="grafit"][data-tema="koyu"] { --ana: #a9b8d0; --ana2: #7f90aa; --
   #icerik .liste-suzgec { padding: 8px; gap: 6px; margin-bottom: 8px; }
   #icerik .liste-suzgec > .hizli-suzgec { display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   #icerik .liste-suzgec > .hizli-suzgec > button { flex: 1 0 auto; min-height: 40px; }
-  #icerik .liste-suzgec > .alan:not(:has(input[type=date])) > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #icerik .liste-suzgec > .alan:not(:has(input[type=date], input[type=number])) > span:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   #icerik .liste-suzgec > .tablo-arac { display: none; }
 }
 
@@ -1869,10 +1869,10 @@ html[data-tema="koyu"] .ayar-cip.etkin { background: linear-gradient(135deg, col
   html[data-tel="sade"] #icerik table.liste.tiklanir:where(:not(.durum-vade-tam table, :has(.ss-satir))) tbody tr { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px 8px; padding: 9px 12px; margin-bottom: 6px; }
   html[data-tel="sade"] #icerik table.liste.tiklanir td:is([data-ad="Tarih"], [data-ad="No"], [data-ad="Vade"], [data-ad="Durum"])::before { display: none; }
   html[data-tel="sade"] #icerik table.liste.tiklanir tbody tr:not(.bos) .mobil-kimlik { grid-column: 1 / -1; padding-right: 100px; }
-  html[data-tel="sade"] #icerik .panelli.liste tbody tr:not(.bos) td[data-ad="Durum"] { order: 1; align-self: center; }
-  html[data-tel="sade"] #icerik .panelli.liste tbody tr:not(.bos) td:is([data-ad="Vade"], [data-ad="Toplam"], [data-ad="Kalan"], [data-ad="Stopaj"]) { order: 2; }
-  html[data-tel="sade"] #icerik .panelli.liste tbody tr:not(.bos) td[data-ad="Vade"] { align-self: end; color: var(--soluk); }
-  html[data-tel="sade"] #icerik .panelli.liste tbody tr:not(.bos) .mobil-kimlik { min-height: 34px; }
+  html[data-tel="sade"] #icerik .panelli table.liste tbody tr:not(.bos) td[data-ad="Durum"] { order: 1; align-self: center; }
+  html[data-tel="sade"] #icerik .panelli table.liste tbody tr:not(.bos) td:is([data-ad="Vade"], [data-ad="Toplam"], [data-ad="Kalan"], [data-ad="Stopaj"]) { order: 2; }
+  html[data-tel="sade"] #icerik .panelli table.liste tbody tr:not(.bos) td[data-ad="Vade"] { align-self: end; color: var(--soluk); }
+  html[data-tel="sade"] #icerik .panelli table.liste tbody tr:not(.bos) .mobil-kimlik { min-height: 34px; }
   html[data-tel="sade"] #icerik table.liste .rozet { white-space: nowrap; }
   html[data-tel="sade"] .perde .pencere-alt { flex-wrap: nowrap; overflow-x: auto; gap: 8px; scrollbar-width: none; }
   html[data-tel="sade"] .perde .pencere-alt > * { flex: 1 0 auto; }
@@ -1902,3 +1902,32 @@ html[data-tema="koyu"] .ayar-cip.etkin { background: linear-gradient(135deg, col
 html[data-tel="sade"] .foto-dugme { display: inline-flex; align-items: center; justify-content: center; }
 @media screen and (min-width: 861px) { html[data-tel="sade"] .foto-dugme { display: none; } }
 @media screen and (max-width: 860px) { html[data-tel="sade"] #icerik section button { min-height: 44px; } }
+
+.ekstre-dagit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; }
+.ekstre-dagit[hidden] { display: none; }
+.ekstre-dagitim { color: var(--yesil); font-weight: 600; }
+.ekstre-dagit-ozet { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 8px 12px; border-radius: var(--r-m); background: var(--yuzey-alt); }
+tr.ekstre-supheli td:first-child { box-shadow: inset 3px 0 0 #d97706; }
+tr.ekstre-bitti { opacity: .55; }
+tr.nakit-eksi td { background: color-mix(in srgb, var(--kirmizi) 9%, transparent); }
+
+body table.liste.liste tbody tr.nakit-eksi > td { background: color-mix(in srgb, var(--kirmizi) 10%, transparent); }
+.nakit-kalemler { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; }
+.nakit-kalem { font: inherit; font-size: 12.5px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--cizgi); background: var(--yuzey-alt); color: var(--yazi); white-space: nowrap; }
+button.nakit-kalem { cursor: pointer; } button.nakit-kalem:hover { border-color: var(--ana); color: var(--ana); }
+.nakit-kalem.tekrar { border-style: dashed; }
+tr.ekstre-supheli td:first-child { box-shadow: inset 4px 0 0 #d97706; }
+tr.ekstre-supheli .rozet { margin-right: 4px; }
+.hs-bekleyen { display: block; }
+.hs-bekleyen[hidden] { display: none; }
+@media (prefers-color-scheme: dark) {
+  html:not([data-tema="acik"]):not([data-tema="koyu"]) .pencere:not(.palet):not(.sihirbaz-pencere) > .pencere-baslik {
+    background: linear-gradient(135deg, color-mix(in srgb, var(--ana) 58%, #000), color-mix(in srgb, var(--ana) 42%, #000)); }
+}
+@media screen and (max-width: 860px) { .perde .pencere-alt { padding-bottom: max(10px, env(safe-area-inset-bottom)); border-radius: 0; } }
+@media screen and (min-width: 1440px) { #icerik .tablo-kap:not(.yp-acik) table.liste td.kisalt:not(.uzun) { max-width: 240px; } }
+.bos-eylem { margin-top: 10px; }
+tr.bos td { text-align: center; }
+@media screen and (max-width: 860px) {
+  html[data-tel="sade"] #icerik .panelli table.liste tbody tr:not(.bos) td[data-ad="Vade"]::before { display: block; }
+}

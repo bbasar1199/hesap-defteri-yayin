@@ -20,7 +20,9 @@ const ESITLE = (() => {
   const ozetle = X => { const o = {}; for (const [k, v] of Object.entries(X)) { const t = o[k] = {}; for (const [id, x] of parcala(v)) t[id] = ozet(x); } return o; };
   const firmalar = X => (X['_genel/firmalar'] || []).filter(f => f && f.kod);
   const sade = s => String(s || '').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim();
-  const degistir = (v, m) => JSON.parse(JSON.stringify(v), (k, x) => typeof x === 'string' && m.has(x) ? m.get(x) : x);
+  const BAG = /(Id|Idler|Ids)$|^(_id|kaynakTeklif|fiyatListe)$/;
+  const degistir = (v, m) => JSON.parse(JSON.stringify(v), (k, x) => typeof x === 'string' && m.has(x) && BAG.test(k) ? m.get(x)
+    : nesneMi(x) && Object.keys(x).some(a => m.has(a)) ? Object.fromEntries(Object.entries(x).map(([a, y]) => [m.get(a) || a, y])) : x);
   const metinler = (v, kume) => { if (typeof v === 'string') kume.add(v); else if (v && typeof v === 'object') for (const x of Object.values(v)) metinler(x, kume); };
   const tabloAdi = k => k.slice(k.indexOf('/') + 1), firmaAdi = k => k.slice(0, k.indexOf('/'));
 
@@ -28,8 +30,11 @@ const ESITLE = (() => {
     const kodlar = new Map(), ortakli = new Set(), kart = ['cariler', 'hesaplar', 'belgeler', 'urunler'];
     const kimlikler = (X, kod) => new Set(kart.flatMap(t => (Array.isArray(X[kod + '/' + t]) ? X[kod + '/' + t] : []).map(kimlik)));
     const pf = firmalar(P), tf = firmalar(T), alinan = new Set(), pk = new Map(pf.map(f => [f.kod, kimlikler(P, f.kod)]));
-    for (const f of tf) { const s = kimlikler(T, f.kod), e = pf.find(x => !alinan.has(x.kod) && [...pk.get(x.kod)].some(i => s.has(i))); if (e) { kodlar.set(f.kod, e.kod); ortakli.add(f.kod); alinan.add(e.kod); } }
-    for (const f of tf) if (!kodlar.has(f.kod)) { const e = pf.find(x => !alinan.has(x.kod) && sade(x.ad) === sade(f.ad)); if (e) { kodlar.set(f.kod, e.kod); alinan.add(e.kod); } }
+    const vkn = (X, kod) => { const a = X[kod + '/ayar'], v = String((nesneMi(a) && a.vkn) || '').replace(/\D/g, ''); return v.length >= 10 ? v : ''; };
+    const celisir = (f, x) => { const a = vkn(T, f.kod), b = vkn(P, x.kod); return !!a && !!b && a !== b; };
+    for (const f of tf) { const s = kimlikler(T, f.kod), e = pf.find(x => !alinan.has(x.kod) && !celisir(f, x) && [...pk.get(x.kod)].some(i => s.has(i))); if (e) { kodlar.set(f.kod, e.kod); ortakli.add(f.kod); alinan.add(e.kod); } }
+    const ayniMi = (f, x) => { const a = vkn(T, f.kod), b = vkn(P, x.kod); return a && b ? a === b : sade(x.ad) === sade(f.ad); };
+    for (const f of tf) if (!kodlar.has(f.kod)) { const e = pf.find(x => !alinan.has(x.kod) && vkn(T, f.kod) && vkn(T, f.kod) === vkn(P, x.kod)) || pf.find(x => !alinan.has(x.kod) && ayniMi(f, x)); if (e) { kodlar.set(f.kod, e.kod); alinan.add(e.kod); } }
     const dolu = new Set([...pf.map(f => f.kod), ...kodlar.values()]);
     for (const f of tf) if (!kodlar.has(f.kod)) {
       let k = f.kod; if (dolu.has(k)) { let n = 1; do k = 'F' + String(n++).padStart(3, '0'); while (dolu.has(k) || tf.some(x => x.kod === k)); }

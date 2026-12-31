@@ -401,7 +401,7 @@ async function cdOpUygula(v, ustune) {
   if (sil) {
     if (!mevcut) return;
     if (!ustune && degismis()) throw new CdCatisma('bilgisayarda bu kayıt sonradan değişmiş');
-    await kayitYaz(tablo, { _id: id }, true); return;
+    await kayitYaz(tablo, { _id: id }, true, { zorla: true }); return;
   }
   for (const [t, a, ad] of [['cariler', 'cariId', 'Cari'], ['hesaplar', 'hesapId', 'Hesap'], ['hesaplar', 'hedefHesapId', 'Hedef hesap'], ['belgeler', 'belgeId', 'Bağlı belge']]) {
     if (kayit[a] && (a === 'cariId' || tablo === 'hareketler') && !bul(t, kayit[a])) throw new Error(ad + ' bilgisayarda artık yok');
@@ -417,7 +417,7 @@ async function cdOpUygula(v, ustune) {
         kayit.no = H.sonrakiNo(DB[tablo].filter(x => belgeTip(x) === tip), BELGE_TIP[tip].onek, String(kayit.tarih || bugun()).slice(0, 4));
     }
     if (tablo === 'cariler' && kayit.kod && DB.cariler.some(x => x.kod === kayit.kod)) kayit.kod = yeniCariKodu();
-    await kayitYaz(tablo, kayit);
+    await kayitYaz(tablo, kayit, false, { zorla: true });   // çakışma burada ayrıca denetleniyor
     if (tablo === 'belgeler' && kayit.kategori) {
       const anahtar = kayit.tur === 'satis' ? 'gelirKategorileri' : 'giderKategorileri', l = DB.ayar[anahtar] || [];
       if (!l.includes(kayit.kategori)) await ayarYaz({ [anahtar]: l.concat([kayit.kategori]) }).catch(() => {});
@@ -427,7 +427,7 @@ async function cdOpUygula(v, ustune) {
   if (!mevcut) throw new CdCatisma('bilgisayarda bu kayıt silinmiş');
   if (cdIcerikAnahtar(mevcut) === cdIcerikAnahtar(kayit)) return;   // bağlantı koparken yazılmış, yanıtı gelmemiş
   if (!ustune && degismis()) throw new CdCatisma('bilgisayarda bu kayıt sonradan değişmiş');
-  await kayitYaz(tablo, kayit);
+  await kayitYaz(tablo, kayit, false, { zorla: true });   // çakışma burada ayrıca denetleniyor
 }
 async function cdAktar(id, v) {
   if (v.hesapId && !bul('hesaplar', v.hesapId)) throw new Error('Hesap artık yok (' + v.hesapAdi + ')');

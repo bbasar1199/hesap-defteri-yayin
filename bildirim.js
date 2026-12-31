@@ -12,7 +12,8 @@ function bildirimListesi() {
     const cek = (o.cekYaklasan || []).filter(c => c.gecikti || c.vade <= H.gunEkle(g, 7));
     if (cek.length) ekle(cek.some(c => c.gecikti) ? 'dikkat' : '', 'cek', cek.length + ' çek / senedin vadesi 7 gün içinde ya da geçti', 'cekler');
   } catch (e) { /* özet hesaplanamadı */ }
-  try { const u = H.nakitUyari(DB, g, 3); if (u && ekranIzinli('raporlar')) ekle('dikkat', 'cuzdan', ayAdi(u.ay) + ' sonunda kasa + banka tahmini ' + paraK(u.bakiye) + ' ₺', 'raporlar/nakit'); } catch (e) { /* */ }
+  try { const gn = H.nakitGunluk(DB, g, 30).acik; if (gn && ekranIzinli('raporlar')) ekle('dikkat', 'cuzdan', tarihG(gn.tarih) + ' günü kasa + banka tahmini ' + paraK(gn.bakiye) + ' ₺', 'raporlar/nakit');
+    const u = gn ? null : H.nakitUyari(DB, g, 3); if (u && ekranIzinli('raporlar')) ekle('dikkat', 'cuzdan', ayAdi(u.ay) + ' sonunda kasa + banka tahmini ' + paraK(u.bakiye) + ' ₺', 'raporlar/nakit'); } catch (e) { /* */ }
   try {
     const dur = H.stokDurumu(DB);
     const kritik = DB.urunler.filter(H.stokTakipli).filter(x => x.kritikStok !== '' && x.kritikStok != null && ((dur.get(x._id) || {}).toplam || 0) <= +x.kritikStok);
@@ -31,14 +32,14 @@ function bildirimListesi() {
   return l.sort((a, b) => (b.onem === 'dikkat') - (a.onem === 'dikkat'));
 }
 function bildirimZilGuncelle() {
-  const z = document.getElementById('bildirimZil'); if (!z) return;
+  const z = document.getElementById('bildirimZil'); if (!z) return [];
   const l = bildirimListesi(), n = l.filter(x => x.onem === 'dikkat').length;
   const r = z.querySelector('.zil-rozet'); r.textContent = n > 9 ? '9+' : String(n); r.hidden = !n;
   z.title = l.length ? l.length + ' bildirim' : 'Bildirim yok';
+  return l;
 }
 function bildirimPaneli() {
-  bildirimZilGuncelle();
-  const l = bildirimListesi();
+  const l = bildirimZilGuncelle();
   const govde = el('div', { class: 'bildirim-liste' }, ...(l.length ? l.map(x => el('button', { type: 'button', class: 'bildirim-satir ' + (x.onem || ''),
     onclick: () => { const p = document.querySelector('.perde'); if (p && p.kapat) p.kapat(null); setTimeout(() => git(x.git), 40); } },
     el('span', { class: 'bildirim-satir-ikon' }, ikon(x.ik, 18)), el('span', null, x.metin), el('span', { class: 'bildirim-ok', 'aria-hidden': 'true' }, '›')))
