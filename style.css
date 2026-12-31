@@ -1931,3 +1931,4 @@ tr.bos td { text-align: center; }
 @media screen and (max-width: 860px) {
   html[data-tel="sade"] #icerik .panelli table.liste tbody tr:not(.bos) td[data-ad="Vade"]::before { display: block; }
 }
+@media screen and (min-width: 861px) { table.satirlar select[data-a=kd] { min-width: 94px; padding-left: 10px; padding-right: 24px; } }
