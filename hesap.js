@@ -77,6 +77,29 @@
     const ozel = +((u.fiyatlar || {})[l.id]) || 0;
     return { fiyat: ozel > 0 ? ozel : H.yuv(taban * (1 + (+l.oran || 0) / 100)), liste: l };
   };
+  const sipAnahtar = s => s.urunId || String(s.aciklama || '').trim().toLocaleLowerCase('tr-TR');
+  H.siparisDurumu = (db, sip) => {
+    const faturalar = sip && sip._id ? (db.belgeler || []).filter(b => !b.iptal && b.alisSiparisId === sip._id && b.altTur === 'alis' && !H.iadeMi(b)) : [];
+    const gelen = new Map();
+    for (const f of faturalar) for (const s of f.satirlar || []) gelen.set(sipAnahtar(s), (gelen.get(sipAnahtar(s)) || 0) + (+s.miktar || 0));
+    const satirlar = (sip.satirlar || []).map(s => {
+      const istenen = +s.miktar || 0, k = sipAnahtar(s), al = H.mik(Math.min(istenen, Math.max(gelen.get(k) || 0, 0)));
+      gelen.set(k, (gelen.get(k) || 0) - al);
+      return { satir: s, gelen: al, kalan: H.mik(istenen - al) };
+    });
+    const durum = sip.durum === 'red' ? 'kapali' : !faturalar.length ? 'acik' : satirlar.some(x => x.kalan > 0) ? 'kismi' : 'geldi';
+    return { satirlar, faturalar, durum };
+  };
+  H.yoldaStok = db => {
+    const m = new Map();
+    for (const t of db.teklifler || []) {
+      if (t.iptal || t.tur !== 'alissiparis') continue;
+      const d = H.siparisDurumu(db, t);
+      if (d.durum !== 'acik' && d.durum !== 'kismi') continue;
+      for (const x of d.satirlar) if (x.satir.urunId && x.kalan > 0) m.set(x.satir.urunId, H.mik((m.get(x.satir.urunId) || 0) + x.kalan));
+    }
+    return m;
+  };
   H.siparisOneri = (db, bugun, { donem = 60, hedef = 30 } = {}) => {
     const dur = H.stokDurumu(db, bugun), bas = H.gunEkle(bugun, -(donem - 1)), satis = new Map(), ilk = new Map(), son = new Map();
     for (const h of H.stokHareketleri(db)) {
@@ -85,14 +108,14 @@
       if (h.tur === 'satis' && h.tarih >= bas) satis.set(h.urunId, (satis.get(h.urunId) || 0) - h.miktar);
       if (h.tur === 'alis' && h.miktar > 0) son.set(h.urunId, h);
     }
-    const l = [];
+    const l = [], yolda = H.yoldaStok(db);
     for (const u of (db.urunler || []).filter(H.stokTakipli)) {
       const mevcut = (dur.get(u._id) || { toplam: 0 }).toplam, kritik = +u.kritikStok || 0;
       const gun = Math.max(7, Math.min(donem, ilk.has(u._id) ? H.gunFarki(ilk.get(u._id), bugun) + 1 : donem));
-      const gunluk = (satis.get(u._id) || 0) / gun, miktar = Math.ceil(gunluk * hedef + kritik - mevcut - 1e-9);
+      const gunluk = (satis.get(u._id) || 0) / gun, miktar = Math.ceil(gunluk * hedef + kritik - mevcut - (yolda.get(u._id) || 0) - 1e-9);
       if (!(miktar > 0)) continue;
       const yeter = gunluk > 0 ? Math.max(mevcut, 0) / gunluk : null, a = son.get(u._id);
-      l.push({ urun: u, mevcut, gunluk, yeter, miktar, cariId: a ? a.cariId || '' : '', fiyat: H.yuv(a && a.birimMaliyet != null ? a.birimMaliyet : +u.alisFiyat || 0),
+      l.push({ urun: u, mevcut, gunluk, yeter, miktar, yolda: yolda.get(u._id) || 0, cariId: a ? a.cariId || '' : '', fiyat: H.yuv(a && a.birimMaliyet != null ? a.birimMaliyet : +u.alisFiyat || 0),
         acil: mevcut <= 0 || (yeter != null && yeter < 7) || (kritik > 0 && mevcut <= kritik) });
     }
     return l.sort((x, y) => y.acil - x.acil || (x.yeter == null) - (y.yeter == null) || (x.yeter || 0) - (y.yeter || 0) || x.urun.ad.localeCompare(y.urun.ad, 'tr'));

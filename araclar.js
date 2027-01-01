@@ -1,7 +1,7 @@
 
 function belgeKopya(b) {
   const k = JSON.parse(JSON.stringify(b));
-  for (const a of ['_id', '_d', '_s', 'no', 'tarih', 'vade', 'eBelge', 'eIrsaliye', 'eGelen', 'kaynakTeklif', 'tekrarId', 'iptal', 'durum', 'ekstreAnahtar', 'iadeNo', 'iadeTarih', 'irsaliyeRef', 'belgeId', 'siparisId', 'taksitler', 'epostaGonderim', 'sms', 'irsaliyeEttn', 'irsaliyeNo', 'bordro', 'bordroTahakkuk', 'tazminat']) delete k[a];
+  for (const a of ['_id', '_d', '_s', 'no', 'tarih', 'vade', 'eBelge', 'eIrsaliye', 'eGelen', 'kaynakTeklif', 'tekrarId', 'iptal', 'durum', 'alisSiparisId', 'ekstreAnahtar', 'iadeNo', 'iadeTarih', 'irsaliyeRef', 'belgeId', 'siparisId', 'taksitler', 'epostaGonderim', 'sms', 'irsaliyeEttn', 'irsaliyeNo', 'bordro', 'bordroTahakkuk', 'tazminat']) delete k[a];
   if (H.dovizli(k)) delete k.kur;   // kur yeni tarihe göre yeniden alınır
   return k;
 }
@@ -111,6 +111,7 @@ const komutlar = () => KISAYOLLAR.filter(kisayolIzinli).map(k => ({ ad: k.ad, al
   .concat([['earsiv', 'e-Arşiv faturaları'], ['emustahsil', 'e-Müstahsil makbuzları'], ['esmm', 'e-SMM (serbest meslek makbuzları)'], ['girsaliye', 'Gelen e-İrsaliyeler'],['giden', 'Gönderilen e-belgeler'], ['irsaliye', 'e-İrsaliyeler'], ['mukellef', 'Mükellef sorgula (e-Fatura mı?)']]
     .filter(() => ekranIzinli('edonusum')).map(([s, ad]) => ({ ad, alt: 'e-Dönüşüm', ikon: 'esenk', f: () => git('edonusum/' + s) })))
   .concat([
+    ...(ekranIzinli('teklifler') ? [{ ad: 'Verilen siparişler (tedarikçi)', alt: 'Teklif & Sipariş', ikon: 'belge', f: () => git('teklifler/verilen') }] : []),
     ...(ekranIzinli('stok') ? [{ ad: 'Sipariş önerisi (azalan ürünler)', alt: 'Stok & Depo', ikon: 'kutu', f: () => git('stok/siparis') }] : []),
     ...(ekranIzinli('urunler') && !izleyiciMi() ? [{ ad: 'Fiyat listeleri (bayi, toptan)', alt: 'Komut', ikon: 'kutu', f: () => fiyatListeForm() }, { ad: 'Toplu fiyat güncelleme', alt: 'Komut', ikon: 'kutu', f: () => topluFiyatForm() }] : []),
     { ad: 'Son işlemi geri al', alt: 'Ctrl+Z', ikon: 'saat', f: sonIslemiGeriAl },

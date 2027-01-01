@@ -43,9 +43,9 @@ function faturaHtml(b, sec) {
   const kirilim = H.belgeKdvKirilim(b);
   const iskT = (b.satirlar || []).reduce((x, s) => x + H.satirTutar(s).isk, 0);
   const eb = b.eBelge || {};
-  const baslik = b.tur === 'teklif' ? 'FİYAT TEKLİFİ' : b.tur === 'siparis' ? 'SİPARİŞ FORMU' : b.altTur === 'alis' ? 'ALIŞ FATURASI'
+  const baslik = b.tur === 'teklif' ? 'FİYAT TEKLİFİ' : b.tur === 'siparis' ? 'SİPARİŞ FORMU' : b.tur === 'alissiparis' ? 'SATIN ALMA SİPARİŞİ' : b.altTur === 'alis' ? 'ALIŞ FATURASI'
     : eb.ettn ? (eb.tur === 'eArsiv' ? 'e-ARŞİV FATURA' : 'e-FATURA') : (H.iadeMi(b) ? 'İADE FATURASI' : 'FATURA');
-  const vadeAd = b.tur === 'teklif' ? 'Geçerlilik' : b.tur === 'siparis' ? 'Teslim' : 'Vade';
+  const vadeAd = b.tur === 'teklif' ? 'Geçerlilik' : b.tur === 'siparis' || b.tur === 'alissiparis' ? 'Teslim' : 'Vade';
   const iskVar = (b.satirlar || []).some(s => +s.isk);
   const satirlar = (b.satirlar || []).map((s, i) => {
     const st = H.satirTutar(s);
@@ -54,7 +54,7 @@ function faturaHtml(b, sec) {
       <td class="s">%${_kac(s.kdv)}</td><td class="s">${paraK(st.net)}</td></tr>`;
   }).join('');
   const kdvSatir = Object.entries(kirilim).filter(([, v]) => v.kdv).map(([o, v]) => `<tr><td>KDV %${o} <small>(matrah ${paraK(v.net)})</small></td><td class="s">${paraK(v.kdv)}</td></tr>`).join('');
-  const ib = b.tur !== 'gider' ? faturaIbanlar() : [];
+  const ib = b.tur !== 'gider' && b.tur !== 'alissiparis' ? faturaIbanlar() : [];
   const iletisim = [a.tel ? 'Tel ' + _kac(a.tel) : '', a.eposta ? _kac(a.eposta) : '', a.web ? _kac(a.web) : ''].filter(Boolean).join(' · ');
   return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>${_kac(baslik + ' ' + (eb.no || b.no))}</title>
 <style>
@@ -89,7 +89,7 @@ function faturaHtml(b, sec) {
   @page{margin:12mm} @media print{body{margin:0}}
 </style></head><body class="${sablon}">
 <div class="ust"><div class="firma">${guvenliLogo(a.logo) ? `<img src="${guvenliLogo(a.logo)}" alt="">` : ''}<h1>${_kac(a.firmaAdi || '')}</h1>${_kac(a.adres || '')}${a.ilce || a.il ? '<br>' + _kac([a.ilce, a.il].filter(Boolean).join(' / ')) : ''}<br>${a.vergiDairesi ? _kac(a.vergiDairesi) + ' V.D. · ' : ''}${a.vkn ? 'VKN/TCKN ' + _kac(a.vkn) : ''}</div>
-<div class="belge"><h1>${baslik}</h1><table class="bilgi"><tr><td>${b.tur === 'teklif' ? 'Teklif no' : b.tur === 'siparis' ? 'Sipariş no' : 'Fatura no'}</td><td><b>${_kac(eb.no || b.no)}</b></td></tr>
+<div class="belge"><h1>${baslik}</h1><table class="bilgi"><tr><td>${b.tur === 'teklif' ? 'Teklif no' : b.tur === 'siparis' || b.tur === 'alissiparis' ? 'Sipariş no' : 'Fatura no'}</td><td><b>${_kac(eb.no || b.no)}</b></td></tr>
 <tr><td>Tarih</td><td>${tarihG(b.tarih)}</td></tr>${b.vade && b.vade !== b.tarih ? `<tr><td>${vadeAd}</td><td>${tarihG(b.vade)}</td></tr>` : ''}
 ${eb.ettn ? `<tr><td>ETTN</td><td style="font-size:9px">${_kac(eb.ettn)}</td></tr>` : ''}</table></div></div>
 <div class="alici"><small>SAYIN</small><b>${_kac(c.ad || '—')}</b>${_kac(c.adres || '')}${c.ilce || c.il ? ' ' + _kac([c.ilce, c.il].filter(Boolean).join(' / ')) : ''}${c.vkn || c.vergiDairesi ? '<br>' : ''}${c.vergiDairesi ? _kac(c.vergiDairesi) + ' V.D. · ' : ''}${c.vkn ? (c.vkn.length === 11 ? 'TCKN ' : 'VKN ') + _kac(c.vkn) : ''}</div>
@@ -98,7 +98,7 @@ ${eb.ettn ? `<tr><td>ETTN</td><td style="font-size:9px">${_kac(eb.ettn)}</td></t
 <table class="toplam">${iskT ? `<tr><td>Toplam iskonto</td><td class="s">${paraK(iskT)}</td></tr>` : ''}<tr><td>Mal / hizmet toplamı</td><td class="s">${paraK(t.net)}</td></tr>
 ${kdvSatir}${t.tevk ? `<tr><td>Vergiler dahil toplam</td><td class="s">${paraK(t.brut)}</td></tr><tr><td>KDV tevkifatı (${_kac(b.tevkifatKod)} · %${_kac(b.tevkifatOran)}) — alıcı öder</td><td class="s">−${paraK(t.tevk)}</td></tr>` : ''}<tr class="genel"><td>ÖDENECEK TUTAR</td><td class="s">${paraK(t.toplam)}${pb}</td></tr>${tTL.doviz ? `<tr><td>TL karşılığı (TCMB kur ${String(tTL.kur).replace('.', ',')})</td><td class="s">${paraK(tTL.toplam)} ₺</td></tr>` : ''}</table></div>
 ${ib.length ? `<div class="kutu"><small>BANKA HESAPLARIMIZ</small>${ib.map(h => _kac(h.ad) + ' · <b>' + _kac(h.iban) + '</b>').join('<br>')}</div>` : ''}
-${a.faturaNot && b.tur !== 'gider' ? `<p class="not">${_kac(a.faturaNot).replace(/\n/g, '<br>')}</p>` : ''}
+${a.faturaNot && b.tur !== 'gider' && b.tur !== 'alissiparis' ? `<p class="not">${_kac(a.faturaNot).replace(/\n/g, '<br>')}</p>` : ''}
 ${iletisim ? `<div class="dip">${iletisim}</div>` : ''}
 ${sec.yazdir === false ? '' : '<script>window.onload=()=>setTimeout(()=>print(),200)</script>'}</body></html>`;
 }

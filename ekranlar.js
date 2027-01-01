@@ -12,9 +12,10 @@ const BELGE_TIP = {
   mustahsil: { ad: 'Müstahsil Makbuzu', cogul: 'Müstahsil Makbuzları', onek: 'MM', cari: 'Müstahsil (çiftçi)', cariTur: 'mustahsil', yeni: { tur: 'gider', altTur: 'mustahsil' }, kat: 'giderKategorileri', katVars: 'Mal Alışı', dahil: false, ekran: 'mustahsil' },
   smm: { ad: 'Serbest Meslek Makbuzu', cogul: 'Serbest Meslek Makbuzları', onek: 'SM', cari: 'Müşteri (hizmeti alan)', cariTur: 'musteri', yeni: { tur: 'satis', altTur: 'smm' }, kat: 'gelirKategorileri', katVars: 'Serbest Meslek', dahil: false, ekran: 'smm' },
   siparis: { ad: 'Sipariş', cogul: 'Siparişler', onek: 'SP', cari: 'Müşteri', cariTur: 'musteri', yeni: { tur: 'siparis' }, kat: 'gelirKategorileri', dahil: false, ekran: 'teklifler', tablo: 'teklifler', taslak: true },
+  alissiparis: { ad: 'Satın Alma Siparişi', cogul: 'Verilen Siparişler', onek: 'VS', cari: 'Tedarikçi', cariTur: 'tedarikci', yeni: { tur: 'alissiparis' }, kat: 'giderKategorileri', katVars: 'Mal Alışı', dahil: false, ekran: 'teklifler', tablo: 'teklifler', taslak: true },
   irsaliye: { ad: 'İrsaliye', cogul: 'İrsaliyeler', onek: 'IR', cari: 'Alıcı', cariTur: 'musteri', yeni: { tur: 'irsaliye' }, kat: 'gelirKategorileri', dahil: false, ekran: 'edonusum', tablo: 'teklifler', taslak: true },
 };
-const belgeTip = b => b.tur === 'irsaliye' ? 'irsaliye' : b.tur === 'teklif' ? 'teklif' : b.tur === 'siparis' ? 'siparis' : b.tur === 'satis' ? (b.altTur === 'gelir' ? 'gelir' : b.altTur === 'smm' ? 'smm' : 'satis') : (b.altTur === 'alis' ? 'alis' : b.altTur === 'mustahsil' ? 'mustahsil' : 'gider');
+const belgeTip = b => b.tur === 'alissiparis' ? 'alissiparis' : b.tur === 'irsaliye' ? 'irsaliye' : b.tur === 'teklif' ? 'teklif' : b.tur === 'siparis' ? 'siparis' : b.tur === 'satis' ? (b.altTur === 'gelir' ? 'gelir' : b.altTur === 'smm' ? 'smm' : 'satis') : (b.altTur === 'alis' ? 'alis' : b.altTur === 'mustahsil' ? 'mustahsil' : 'gider');
 const yeniBelge = tip => Object.assign({}, BELGE_TIP[tip].yeni);
 const varsayilanKdv = () => DB.ayar.kdvVarsayilan != null && DB.ayar.kdvVarsayilan !== '' ? +DB.ayar.kdvVarsayilan : 20;
 function vadeGunu(tip, c) {
@@ -572,10 +573,12 @@ async function belgeForm(kaynak) {
   const satis = tur === 'satis';   // yön: satış / gelir cariyi borçlandırır; alış / gider alacaklandırır
   if (yeni) b.altTur = b.altTur || (satis ? 'fatura' : 'fis');
   const tip = belgeTip(b), T = BELGE_TIP[tip], TB = T.tablo || 'belgeler', taslak = !!T.taslak;
-  const satisYonu = satis || taslak;   // teklif / sipariş fiyatı satış fiyatıdır
+  const verilen = tip === 'alissiparis';
+  const satisYonu = satis || (taslak && !verilen);   // teklif / sipariş fiyatı satış fiyatıdır; verilen siparişte alış fiyatı
   if (yeni) {
     b.tarih = b.tarih || bugun();
     b.no = H.sonrakiNo(DB[TB].filter(x => belgeTip(x) === tip), T.onek, b.tarih.slice(0, 4));
+    if (tip === 'alissiparis' && !b.vade) b.vade = H.gunEkle(b.tarih, 7);   // teslim: bir hafta sonrası önerilir
     if (tip === 'teklif' && !b.vade) b.vade = H.gunEkle(b.tarih, +DB.ayar.teklifGun || 15);   // Ayarlar → Belge & Fatura
     b.satirlar = b.satirlar && b.satirlar.length ? b.satirlar : [{ aciklama: '', miktar: 1, birim: 'Adet', fiyat: 0, kdv: tip === 'gelir' || tip === 'mustahsil' ? 0 : varsayilanKdv() }];
     if (tip === 'mustahsil' && !b.kesinti) b.kesinti = Object.fromEntries(H.MM_KESINTI.map(([k, , , o]) => [k, k === 'stopaj' ? (DB.ayar.mmStopaj != null ? +DB.ayar.mmStopaj : o) : k === 'bagkur' ? (+DB.ayar.mmBagkur || 0) : (+DB.ayar.mmBorsa || 0)]));
@@ -666,7 +669,7 @@ async function belgeForm(kaynak) {
   kurK.addEventListener('input', () => { kurIstek++; hesapla(); });
   pbGoster();
   const pbAlan = alan('Para birimi / kur', el('span', { class: 'pb-satir' }, pbSec, kurK, kurDugme));
-  pbAlan.hidden = !['satis', 'alis', 'teklif', 'siparis'].includes(tip);
+  pbAlan.hidden = !['satis', 'alis', 'teklif', 'siparis', 'alissiparis'].includes(tip);
   const pbBilgi = () => pbSec.value !== 'TRY' ? { paraBirimi: pbSec.value, kur: H.sayiCoz(kurK.value) } : {};
   tevkAlan.hidden = taslak || tip === 'gelir';
   const tevkBilgi = () => (tevkSec.value ? { tevkifatKod: tevkSec.value, tevkifatOran: +tevkOran.value } : {});
@@ -731,7 +734,7 @@ async function belgeForm(kaynak) {
       const f = kartFiyat(u); if (f) { fiK.value = f; tr.dataset.oto = f; }
     };
     tr.sonFiyat = () => {
-      const f = tip === 'satis' || tip === 'alis' || tip === 'teklif' || tip === 'siparis' ? H.sonFiyat(DB, { urunId: tr.dataset.urun, cariId: cariKutuId(cari),
+      const f = tip === 'satis' || tip === 'alis' || tip === 'teklif' || tip === 'siparis' || verilen ? H.sonFiyat(DB, { urunId: tr.dataset.urun, cariId: cariKutuId(cari),
         yon: satisYonu ? 'satis' : 'gider', pb: pbSec.value === 'TRY' ? '' : pbSec.value, haric: b._id }) : null;
       const listeli = tr.listeAd && tr.dataset.oto === tr.querySelector('[data-a=fi]').value ? el('span', { class: 'fiyat-liste' }, tr.listeAd + ' fiyatı') : null;
       son.hidden = !f && !listeli;
@@ -787,6 +790,29 @@ async function belgeForm(kaynak) {
     sonKopya.hidden = false;
   };
   cari.querySelector('input').addEventListener('change', sonKopyaYaz); pbSec.addEventListener('change', sonKopyaYaz);
+  const sipBag = el('div', { class: 'son-kopya', hidden: true });
+  const sipBagYaz = () => {
+    sipBag.hidden = true; sipBag.replaceChildren();
+    if (tip !== 'alis') return;
+    const cid = cariKutuId(cari), bagli = b.alisSiparisId ? bul('teklifler', b.alisSiparisId) : null;
+    if (bagli) {
+      sipBag.append(el('span', null, '📝 Sipariş: ' + bagli.no + ' · ' + tarihG(bagli.tarih) + ' '), izleyiciMi() ? '' : el('button', { type: 'button', class: 'bag', 'data-enter-yok': '', onclick: () => {
+        b.alisSiparisId = ''; sipBagYaz(); form.dispatchEvent(new Event('input', { bubbles: true }));
+      } }, 'Bağı kaldır'));
+      sipBag.hidden = false; return;
+    }
+    if (!cid || izleyiciMi()) return;
+    for (const s of DB.teklifler.filter(x => !x.iptal && x.tur === 'alissiparis' && x.cariId === cid && ['acik', 'kismi'].includes(H.siparisDurumu(DB, x).durum)).slice(-3))
+      sipBag.append(el('button', { type: 'button', class: 'dugme kucuk hayalet', 'data-enter-yok': '', onclick: () => {
+        b.alisSiparisId = s._id;
+        if (![...govde.children].some(tr => tr.querySelector('[data-a=ac]').value.trim())) {
+          govde.replaceChildren(); siparisKalanSatirlar(s).forEach(satirEkle); dahil.checked = !!s.kdvDahil; hesapla(); sonFiyatlar();
+        }
+        sipBagYaz(); form.dispatchEvent(new Event('input', { bubbles: true }));
+      } }, '🔗 Siparişe bağla: ' + s.no + ' · ' + tarihG(s.tarih)));
+    sipBag.hidden = !sipBag.childElementCount;
+  };
+  cari.querySelector('input').addEventListener('change', sipBagYaz);
   const yeniSatir = () => { satirEkle({ miktar: 1, birim: 'Adet', kdv: +((govde.lastChild && govde.lastChild.querySelector('[data-a=kd]').value) || varsayilanKdv()) }); govde.lastChild.querySelector('input').focus(); };
   govde.yeniSatir = yeniSatir;   // son satırın son alanında Enter (pencere → enterIlerle)
   dahil.addEventListener('change', () => { hesapla(); sonFiyatlar(); });
@@ -797,6 +823,9 @@ async function belgeForm(kaynak) {
     const f = b.belgeId ? bul('belgeler', b.belgeId) : null;
     odemeBolum.append(el('p', { class: 'aciklama' }, 'İrsaliye hesaplara ve stoğa işlemez; fiyat yazmak zorunlu değildir. Stok ve cari, faturaya çevirince işler.'),
       f ? el('p', null, 'Faturası: ', el('button', { type: 'button', class: 'dugme', onclick: () => belgeForm(f) }, f.no)) : '');
+  } else if (verilen) {
+    durumSec = secim([{ d: 'acik', a: 'Açık' }, { d: 'red', a: 'Kapatıldı (kalanı gelmeyecek)' }], b.durum === 'red' ? 'red' : 'acik');
+    odemeBolum.append(alan('Durum', durumSec), siparisGelenler(b));
   } else if (taslak) {
     durumSec = secim(Object.entries(TEKLIF_DURUM).map(([d, a]) => ({ d, a })), b.durum || 'acik');
     odemeBolum.append(el('div', { class: 'satir2' }, alan('Durum', durumSec),
@@ -838,8 +867,8 @@ async function belgeForm(kaynak) {
   ayrOzetYaz();
   const form = el('div', { class: 'form belge-duzen' }, el('div', { class: 'belge-sol' },
     kusak(1, 'Belge ve cari',
-    el('div', { class: 'satir3' }, alan(T.cari, cari, tip === 'gider' ? 'Fişte cari şart değil' : null), alan('Tarih', tarih), alan(tip === 'teklif' ? 'Geçerlilik' : tip === 'siparis' || irs ? 'Teslim tarihi' : 'Vade', vade)),
-    sonKopya,
+    el('div', { class: 'satir3' }, alan(T.cari, cari, tip === 'gider' ? 'Fişte cari şart değil' : null), alan('Tarih', tarih), alan(tip === 'teklif' ? 'Geçerlilik' : tip === 'siparis' || verilen || irs ? 'Teslim tarihi' : 'Vade', vade)),
+    sonKopya, sipBag,
     noOnde ? el('div', { class: giderMi ? 'satir3' : 'satir2' }, alan(giderMi ? 'Belge no' : 'Fatura no (tedarikçinin)', no), altTur ? alan('Gider türü', altTur) : null, alan('Kategori', el('span', null, kategori, katListe))) : null,
     mmAlan, smmAlan,
     gonderilmis ? el('div', { class: 'uyari-kutu' }, eBelgeRozet(b), ' ', b.eBelge.no, ' · ', b.eBelge.durum || '', ' — gönderilmiş e-belgenin tutar, satır ve alıcı bilgisi değiştirilemez.') : null,
@@ -881,6 +910,7 @@ async function belgeForm(kaynak) {
   if (!taslak || !b._id) b._id = b._id || yeniId();
   hesapla();
   iadeGoster();
+  sipBagYaz();
   if (gonderilmis || sevkli) {
     for (const x of form.querySelectorAll('table.satirlar input, table.satirlar select, table.satirlar button')) x.disabled = true;
     for (const x of [tarih, no, faturaTipi, dahil, cari.querySelector('input'), iadeNo, iadeTarih, tevkSec, tevkOran, pbSec, kurK, kurDugme]) if (x) x.disabled = true;
@@ -901,6 +931,9 @@ async function belgeForm(kaynak) {
     if (irs) {
       if (!satirlar.some(s => s.aciklama && +s.miktar > 0)) throw new Error('En az bir satıra mal adı ve miktar girin');
       if (!cariKutuId(cari) && !cariKutuMetin(cari)) throw new Error('Alıcıyı seçin');
+    } else if (verilen) {   // siparişte fiyat henüz belli olmayabilir
+      if (!satirlar.some(s => s.aciklama && +s.miktar > 0)) throw new Error('En az bir satıra ürün adı ve miktar girin');
+      if (!cariKutuId(cari) && !cariKutuMetin(cari)) throw new Error('Tedarikçiyi seçin');
     } else if (!satirlar.length || t.toplam <= 0) throw new Error('En az bir satıra tutar girin');
     const cariMetin = cariKutuMetin(cari);
     let cariId = cariKutuId(cari);
@@ -933,6 +966,8 @@ async function belgeForm(kaynak) {
     Object.assign(b, { tarih: tarih.value, vade: vade.value || tarih.value, no: noV, cariId: cariId || '', kategori: kategori.value.trim(),
       aciklama: aciklama.value.trim(), satirlar, kdvDahil: dahil.checked, altTur: altTur ? altTur.value : T.yeni.altTur, toplam: t.toplam / 100 });
     if (etiket.value.trim()) b.etiket = etiket.value.trim().slice(0, 60); else delete b.etiket;
+    if (b.alisSiparisId) { const s = bul('teklifler', b.alisSiparisId); if (!s || (s.cariId && b.cariId !== s.cariId)) delete b.alisSiparisId; }
+    else delete b.alisSiparisId;
     b.depoId = depoSec.value || '';
     b.paraBirimi = pbSec.value === 'TRY' ? '' : pbSec.value; b.kur = pbSec.value === 'TRY' ? 0 : H.sayiCoz(kurK.value);
     b.tevkifatKod = tevkSec.value || ''; b.tevkifatOran = tevkSec.value ? +tevkOran.value : 0;
@@ -977,12 +1012,14 @@ async function belgeForm(kaynak) {
   if (!yeni && mm) dugmeler.push({ ad: 'Makbuz yazdır', tik: () => { const w = window.open('', '_blank'); if (!w) { bildir('Açılır pencere engellendi', 'hata'); return false; } w.document.write(makbuzHtml(b)); w.document.close(); return false; } });
   if (mm && typeof eMmDugmeleri === 'function') dugmeler.push(...eMmDugmeleri(b, yeni));
   if (!yeni && taslak) {
-    if (!irs) dugmeler.push({ ad: '💬 Paylaş', tik: () => { teklifPaylas(b); return false; } });
+    if (!irs && !verilen) dugmeler.push({ ad: '💬 Paylaş', tik: () => { teklifPaylas(b); return false; } });
+    if (verilen && !izleyiciMi() && ekranIzinli('alislar') && ['acik', 'kismi'].includes(H.siparisDurumu(DB, b).durum))
+      dugmeler.push({ ad: '📥 Mal geldi: alış faturası', tik: () => { setTimeout(() => siparisTeslim(bul('teklifler', b._id) || b), 50); return true; } });
     const fatura = teklifBagli(b, 'satis'), siparis = tip === 'teklif' && teklifBagli(b, 'siparis'), bagli = fatura || siparis;
     if (bagli && (!fatura || ekranIzinli('satislar'))) dugmeler.push({
       ad: (fatura ? 'Faturayı aç' : 'Siparişi aç'), tik: () => { setTimeout(() => belgeForm(bagli), 50); return true; }
     });
-    if (!bagli && !izleyiciMi()) {
+    if (!bagli && !verilen && !izleyiciMi()) {
       if (tip === 'teklif') dugmeler.push({ ad: 'Siparişe çevir', tik: () => { setTimeout(() => teklifCevir(b, 'siparis'), 50); return true; } });
       if (ekranIzinli('satislar')) dugmeler.push({ ad: 'Faturaya çevir', tik: () => { setTimeout(() => teklifCevir(b, 'satis'), 50); return true; } });
     }

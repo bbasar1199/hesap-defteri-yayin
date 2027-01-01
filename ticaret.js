@@ -116,6 +116,7 @@ function siparisGrup(cariId, liste) {
   const toplam = el('b'), toplamYaz = () => { toplam.textContent = paraK(satirlar.filter(s => s.sec).reduce((t, s) => t + H.kurus(s.miktar * s.r.fiyat), 0)) + ' ₺'; };
   const secilen = () => { const l = satirlar.filter(s => s.sec && s.miktar > 0); if (!l.length) throw new Error('En az bir ürün seçin'); return l; };
   const dene_ = f => () => { try { f(secilen()); } catch (e) { bildir(e.message, 'hata'); } };
+  const satirYap = l => l.map(s => ({ urunId: s.u._id, aciklama: s.u.ad, miktar: s.miktar, birim: s.u.birim || 'Adet', fiyat: s.r.fiyat || 0, kdv: +s.u.kdv || 0 }));
   const govde = el('tbody', null, satirlar.map(s => {
     const sec = el('input', { type: 'checkbox', checked: true, 'aria-label': s.u.ad + ' siparişe girsin' });
     const mik = miktarKutu(s.miktar, { 'aria-label': s.u.ad + ' sipariş miktarı' });
@@ -123,7 +124,7 @@ function siparisGrup(cariId, liste) {
     const yaz = () => { s.sec = sec.checked; s.miktar = Math.max(0, H.mik(H.sayiCoz(mik.value))); tutar.textContent = s.r.fiyat ? paraK(H.kurus(s.miktar * s.r.fiyat)) : '—'; tr.classList.toggle('sip-yok', !s.sec); toplamYaz(); };
     sec.addEventListener('change', yaz); mik.addEventListener('input', yaz);
     const tr = el('tr', null, el('td', { 'data-ad': '' }, sec), el('td', { 'data-ad': 'Ürün' }, s.u.ad, s.r.acil ? el('span', { class: 'rozet kirmizi' }, s.r.mevcut <= 0 ? 'Stok yok' : 'Acil') : null),
-      el('td', { class: 'sag', 'data-ad': 'Stok' }, mikYaz(s.r.mevcut) + ' ' + (s.u.birim || '')), el('td', { class: 'sag', 'data-ad': 'Günlük satış' }, s.r.gunluk ? s.r.gunluk.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : '—'),
+      el('td', { class: 'sag', 'data-ad': 'Stok' }, mikYaz(s.r.mevcut) + ' ' + (s.u.birim || ''), s.r.yolda ? el('span', { class: 'rozet gri' }, mikYaz(s.r.yolda) + ' yolda') : null), el('td', { class: 'sag', 'data-ad': 'Günlük satış' }, s.r.gunluk ? s.r.gunluk.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) : '—'),
       el('td', { class: 'sag', 'data-ad': 'Kaç gün yeter' }, s.r.yeter == null ? '—' : Math.floor(s.r.yeter) + ' gün'), el('td', { class: 'sag', 'data-ad': 'Sipariş' }, mik), el('td', { class: 'sag', 'data-ad': 'Son alış' }, s.r.fiyat ? para(s.r.fiyat) : '—'), tutar);
     yaz(); return tr;
   }));
@@ -136,9 +137,14 @@ function siparisGrup(cariId, liste) {
       c && c.tel ? dugme('💬 WhatsApp', dene_(l => { const n = telefonWa(c.tel); if (!n) throw new Error('Cari kartındaki telefon geçerli değil'); window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(siparisMetni(c, l)), '_blank', 'noopener'); })) : null,
       c && yazabilir ? dugme('✉ E-posta', dene_(l => epostaPencere({ kime: c.eposta || '', konu: (DB.ayar.firmaAdi || '') + ' — Sipariş ' + tarihG(bugun()), govde: siparisMetni(c, l),
         ekSecenek: [{ ad: 'Siparis.pdf', al: async () => ({ ad: 'Siparis-' + bugun() + '.pdf', tur: 'application/pdf', icerik: await htmlPdf(siparisHtml(c, l)) }) }] }))) : null,
-      yazabilir && ekranIzinli('alislar') ? dugme('Mal gelince: alış faturası aç', dene_(l => belgeForm(Object.assign(yeniBelge('alis'), { cariId: cariId || '', kdvDahil: false,
-        satirlar: l.map(s => ({ urunId: s.u._id, aciklama: s.u.ad, miktar: s.miktar, birim: s.u.birim || 'Adet', fiyat: s.r.fiyat || 0, kdv: +s.u.kdv || 0 })) })))) : null));
+      yazabilir && ekranIzinli('teklifler') ? dugme('📝 Siparişi kaydet', dene_(l => belgeForm(Object.assign(yeniBelge('alissiparis'), { cariId: cariId || '', kdvDahil: false, satirlar: satirYap(l) }))), 'ana') : null,
+      yazabilir && ekranIzinli('alislar') ? dugme('Mal geldiyse: alış faturası aç', dene_(l => belgeForm(Object.assign(yeniBelge('alis'), { cariId: cariId || '', kdvDahil: false, satirlar: satirYap(l) })))) : null));
 }
+DURUM_ISLER.push(() => {
+  if (!ekranIzinli('teklifler')) return [];
+  const g = bugun(), l = DB.teklifler.filter(b => !b.iptal && b.tur === 'alissiparis' && b.vade && b.vade < g && ['acik', 'kismi'].includes(H.siparisDurumu(DB, b).durum));
+  return l.length ? [{ ik: 'kutu', metin: el('span', null, el('b', null, l.length + ' sipariş'), ' teslim tarihi geçti, mal bekleniyor'), dugmeler: [dugme('Listeyi gör', () => git('teklifler/verilen'))] }] : [];
+});
 
 function mutabakatHtml(c, tarih, yanitGun) {
   const a = DB.ayar, b = H.cariEkstre(DB, c._id, '', tarih).son, t = Math.abs(b);
